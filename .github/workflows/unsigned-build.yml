@@ -35,16 +35,19 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
           key: public-gradle-8.13-v1-${{ runner.os }}-${{ hashFiles('source/gradle/libs.versions.toml', 'source/gradle/wrapper/gradle-wrapper.properties') }}
-      - uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699
       - name: Ensure SDK dependencies
         shell: bash
         run: |
           set -euo pipefail
+          # GitHub's standard Ubuntu image already supplies the Android SDK.
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" --version
           missing=()
           [[ -s "$ANDROID_HOME/platforms/android-36/android.jar" ]] || missing+=("platforms;android-36")
           [[ -x "$ANDROID_HOME/build-tools/35.0.1/aapt2" ]] || missing+=("build-tools;35.0.1")
           [[ -s "$ANDROID_HOME/ndk/27.1.12297006/source.properties" ]] || missing+=("ndk;27.1.12297006")
-          if (( ${#missing[@]} )); then sdkmanager --install "${missing[@]}"; fi
+          if (( ${#missing[@]} )); then "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "${missing[@]}"; fi
       - name: Format, test and build optimized preview
         working-directory: source
         shell: bash
