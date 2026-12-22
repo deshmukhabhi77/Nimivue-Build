@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Reconstruct candidate source from a public, checksum-pinned archive."""
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "source"
+URL = "https://github.com/deshmukhabhi77/Nimivue/releases/download/nimivue-beta-2008/Nimivue-1.0.7-2008-Corresponding-Source-Candidate.zip"
+SHA = "927e6cb4692a0613e3ad7e24b715927e9c93b247366626e3e8a4f40ab34d54de"
+SENSITIVE = re.compile(r"(^|/)(\.git($|/)|\.env($|\.)|local\.properties$|google-services\.json$|acra\.properties$)|\.(jks|keystore|p12|pem|key)$", re.I)
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def prepare():
+    assert not SOURCE.exists(), "Use a fresh workspace"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        archive = tmp / "base.zip"
+        subprocess.run(["curl", "--fail", "--location", "--retry", "3", "--silent", "--show-error", "-o", str(archive), URL], check=True)
+        assert archive.stat().st_size == 309696656 and digest(archive) == SHA, "Invalid public source archive"
+        with zipfile.ZipFile(archive) as z:
+            with z.open("application/application-source-2008.tar.gz") as inp, (tmp / "app.tar.gz").open("wb") as out:
+                shutil.copyfileobj(inp, out)
+        with tarfile.open(tmp / "app.tar.gz", "r:gz") as t:
+            members = t.getmembers()
+            for m in members:
+                p = PurePosixPath(m.name)
+                assert not p.is_absolute() and ".." not in p.parts and p.parts[0] == "nimivue-1.0.7", m.name
+                assert m.isfile() or m.isdir(), "Unexpected archive entry: " + m.name
+                assert not SENSITIVE.search(m.name), "Sensitive filename in source archive"
+            t.extractall(tmp, filter="data")
+        shutil.move(str(tmp / "nimivue-1.0.7"), SOURCE)
+    subprocess.run(["git", "init", "-q"], cwd=SOURCE, check=True)
+    manifest = json.loads((ROOT / "overlay/manifest.json").read_text())
+    for filename, row in manifest.items():
+        assert digest(SOURCE / filename) == row["before"], filename
+    patch = ROOT / "overlay/security.patch"
+    subprocess.run(["git", "apply", "--check", str(patch)], cwd=SOURCE, check=True)
+    subprocess.run(["git", "apply", str(patch)], cwd=SOURCE, check=True)
+    for filename, row in manifest.items():
+        target = SOURCE / filename
+        if row["after"] is None:
+            target.unlink()
+        else:
+            assert digest(target) == row["after"], filename
+    (SOURCE / "scripts").mkdir(exist_ok=True)
+    shutil.copyfile(ROOT / "checks/installer_security_test.py", SOURCE / "scripts/installer_security_test.py")
+    subprocess.run(["python3", "scripts/installer_security_test.py", "-v"], cwd=SOURCE, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=SOURCE, check=True)
+    subprocess.run(["git", "-c", "user.name=Nimivue Public Build", "-c", "user.email=build@localhost", "commit", "-qm", "Verified public source and security overlay"], cwd=SOURCE, check=True)
+    print("PASS: checksum-pinned public source, 15 verified overlay paths, static security checks; no private history.")
+
+
+if __name__ == "__main__":
+    prepare()

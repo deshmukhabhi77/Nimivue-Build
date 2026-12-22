@@ -1,0 +1,288 @@
+--- a/NOTICE
++++ b/NOTICE
+@@ -20,8 +20,8 @@
+ Do not interpret this notice as a claim that the entire binary is solely
+ Apache-licensed or that the native dependency audit is complete.
+ 
+-Corresponding source for Nimivue 1.0.7 (2008):
+-https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2008
++Corresponding source for Nimivue 1.0.8 (2009):
++https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2009
+ See the corresponding-source archive and its build and installation instructions.
+ The GPL-covered combined distribution is under GPL version 3; original component
+ licenses, copyright notices, and applicable recipient rights are retained.
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -324,7 +324,6 @@
+     implementation(libs.logcat)
+ 
+     // Shizuku
+-    implementation(libs.bundles.shizuku)
+ 
+     // Tests
+     testImplementation(libs.bundles.test)
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -20,7 +20,7 @@
+     <!-- For managing extensions -->
+     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+-    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
++    <!-- Extension APK installs must be confirmed using Android’s package installer. -->
+     <!-- To view extension packages in API 30+ -->
+     <uses-permission
+         android:name="android.permission.QUERY_ALL_PACKAGES"
+@@ -308,17 +308,9 @@
+                 android:resource="@xml/provider_paths" />
+         </provider>
+ 
+-        <provider
+-            android:name="rikka.shizuku.ShizukuProvider"
+-            android:authorities="${applicationId}.shizuku"
+-            android:enabled="true"
+-            android:exported="true"
+-            android:multiprocess="false"
+-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+-
+         <meta-data
+             android:name="android.webkit.WebView.EnableSafeBrowsing"
+-            android:value="false" />
++            android:value="true" />
+         <meta-data
+             android:name="android.webkit.WebView.MetricsOptOut"
+             android:value="true" />
+--- a/app/src/main/assets/licenses/NOTICE.txt
++++ b/app/src/main/assets/licenses/NOTICE.txt
+@@ -20,8 +20,8 @@
+ Do not interpret this notice as a claim that the entire binary is solely
+ Apache-licensed or that the native dependency audit is complete.
+ 
+-Corresponding source for Nimivue 1.0.7 (2008):
+-https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2008
++Corresponding source for Nimivue 1.0.8 (2009):
++https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2009
+ See the corresponding-source archive and its build and installation instructions.
+ The GPL-covered combined distribution is under GPL version 3; original component
+ licenses, copyright notices, and applicable recipient rights are retained.
+--- a/app/src/main/java/eu/kanade/domain/base/BasePreferences.kt
++++ b/app/src/main/java/eu/kanade/domain/base/BasePreferences.kt
+@@ -31,6 +31,8 @@
+     enum class ExtensionInstaller(val titleRes: StringResource, val requiresSystemPermission: Boolean) {
+         LEGACY(MR.strings.ext_installer_legacy, true),
+         PACKAGEINSTALLER(MR.strings.ext_installer_packageinstaller, true),
++
++        // Kept only to deserialize and migrate existing installer preferences.
+         SHIZUKU(MR.strings.ext_installer_shizuku, false),
+         PRIVATE(MR.strings.ext_installer_private, false),
+     }
+--- a/app/src/main/java/eu/kanade/domain/base/ExtensionInstallerPreference.kt
++++ b/app/src/main/java/eu/kanade/domain/base/ExtensionInstallerPreference.kt
+@@ -3,7 +3,6 @@
+ import android.content.Context
+ import eu.kanade.domain.base.BasePreferences.ExtensionInstaller
+ import eu.kanade.tachiyomi.util.system.hasMiuiPackageInstaller
+-import eu.kanade.tachiyomi.util.system.isShizukuInstalled
+ import kotlinx.coroutines.CoroutineScope
+ import tachiyomi.core.common.preference.Preference
+ import tachiyomi.core.common.preference.PreferenceStore
+@@ -18,12 +17,9 @@
+ 
+     override fun key() = "extension_installer"
+ 
+-    val entries get() = ExtensionInstaller.entries.run {
+-        if (context.hasMiuiPackageInstaller) {
+-            filter { it != ExtensionInstaller.PACKAGEINSTALLER }
+-        } else {
+-            toList()
+-        }
++    val entries get() = ExtensionInstaller.entries.filter {
++        it != ExtensionInstaller.SHIZUKU &&
++            (!context.hasMiuiPackageInstaller || it != ExtensionInstaller.PACKAGEINSTALLER)
+     }
+ 
+     override fun defaultValue() = if (context.hasMiuiPackageInstaller) {
+@@ -37,9 +33,8 @@
+             ExtensionInstaller.PACKAGEINSTALLER -> {
+                 if (context.hasMiuiPackageInstaller) return ExtensionInstaller.LEGACY
+             }
+-            ExtensionInstaller.SHIZUKU -> {
+-                if (!context.isShizukuInstalled) return defaultValue()
+-            }
++            // Migrate the stored legacy value; never use a privileged package installer.
++            ExtensionInstaller.SHIZUKU -> return defaultValue()
+             else -> {}
+         }
+         return value
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsAdvancedScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsAdvancedScreen.kt
+@@ -8,17 +8,11 @@
+ import android.webkit.WebView
+ import androidx.activity.compose.rememberLauncherForActivityResult
+ import androidx.activity.result.contract.ActivityResultContracts
+-import androidx.compose.material3.AlertDialog
+-import androidx.compose.material3.Text
+-import androidx.compose.material3.TextButton
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.ReadOnlyComposable
+ import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.rememberCoroutineScope
+-import androidx.compose.runtime.saveable.rememberSaveable
+-import androidx.compose.runtime.setValue
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.platform.LocalUriHandler
+ import androidx.core.net.toUri
+@@ -58,7 +52,6 @@
+ import eu.kanade.tachiyomi.util.CrashLogUtil
+ import eu.kanade.tachiyomi.util.system.GLUtil
+ import eu.kanade.tachiyomi.util.system.isReleaseBuildType
+-import eu.kanade.tachiyomi.util.system.isShizukuInstalled
+ import eu.kanade.tachiyomi.util.system.powerManager
+ import eu.kanade.tachiyomi.util.system.setDefaultSettings
+ import eu.kanade.tachiyomi.util.system.toast
+@@ -403,39 +396,10 @@
+         basePreferences: BasePreferences,
+     ): Preference.PreferenceGroup {
+         val context = LocalContext.current
+-        val uriHandler = LocalUriHandler.current
+         val extensionInstallerPref = basePreferences.extensionInstaller()
+-        var shizukuMissing by rememberSaveable { mutableStateOf(false) }
+         val trustAnimeExtension = remember { Injekt.get<TrustAnimeExtension>() }
+         val trustMangaExtension = remember { Injekt.get<TrustMangaExtension>() }
+ 
+-        if (shizukuMissing) {
+-            val dismiss = { shizukuMissing = false }
+-            AlertDialog(
+-                onDismissRequest = dismiss,
+-                title = { Text(text = stringResource(MR.strings.ext_installer_shizuku)) },
+-                text = {
+-                    Text(
+-                        text = stringResource(MR.strings.ext_installer_shizuku_unavailable_dialog),
+-                    )
+-                },
+-                dismissButton = {
+-                    TextButton(onClick = dismiss) {
+-                        Text(text = stringResource(MR.strings.action_cancel))
+-                    }
+-                },
+-                confirmButton = {
+-                    TextButton(
+-                        onClick = {
+-                            dismiss()
+-                            uriHandler.openUri("https://shizuku.rikka.app/download")
+-                        },
+-                    ) {
+-                        Text(text = stringResource(MR.strings.action_ok))
+-                    }
+-                },
+-            )
+-        }
+         return Preference.PreferenceGroup(
+             title = stringResource(MR.strings.label_extensions),
+             preferenceItems = persistentListOf(
+@@ -453,16 +417,6 @@
+                         .associateWith { stringResource(it.titleRes) }
+                         .toImmutableMap(),
+                     title = stringResource(MR.strings.ext_installer_pref),
+-                    onValueChanged = {
+-                        if (it == BasePreferences.ExtensionInstaller.SHIZUKU &&
+-                            !context.isShizukuInstalled
+-                        ) {
+-                            shizukuMissing = true
+-                            false
+-                        } else {
+-                            true
+-                        }
+-                    },
+                 ),
+                 Preference.PreferenceItem.TextPreference(
+                     title = stringResource(MR.strings.ext_revoke_trust),
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt
+@@ -186,6 +186,8 @@
+     }
+ 
+     suspend fun install(context: Context, update: NimivueBetaUpdate) {
++        // Fail closed if the release was withdrawn or its metadata changed after download.
++        check(findVersion(context, update.versionCode) == update)
+         val file = withContext(Dispatchers.IO) {
+             updateFile(context, update).also { check(verified(context, update, it)) }
+         }
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/installer/PackageInstallerInstallerAnime.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/installer/PackageInstallerInstallerAnime.kt
+@@ -56,7 +56,7 @@
+             )
+             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                 installParams.setRequireUserAction(
+-                    PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED,
++                    PackageInstaller.SessionParams.USER_ACTION_REQUIRED,
+                 )
+             }
+             activeSession = entry to packageInstaller.createSession(installParams)
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstallService.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstallService.kt
+@@ -10,7 +10,6 @@
+ import eu.kanade.tachiyomi.data.notification.Notifications
+ import eu.kanade.tachiyomi.extension.anime.installer.InstallerAnime
+ import eu.kanade.tachiyomi.extension.anime.installer.PackageInstallerInstallerAnime
+-import eu.kanade.tachiyomi.extension.anime.installer.ShizukuInstallerAnime
+ import eu.kanade.tachiyomi.extension.anime.util.AnimeExtensionInstaller.Companion.EXTRA_DOWNLOAD_ID
+ import eu.kanade.tachiyomi.util.system.getSerializableExtraCompat
+ import eu.kanade.tachiyomi.util.system.notificationBuilder
+@@ -51,7 +50,6 @@
+                 BasePreferences.ExtensionInstaller.PACKAGEINSTALLER -> PackageInstallerInstallerAnime(
+                     this,
+                 )
+-                BasePreferences.ExtensionInstaller.SHIZUKU -> ShizukuInstallerAnime(this)
+                 else -> {
+                     logcat(LogPriority.ERROR) { "Not implemented for installer $installerUsed" }
+                     stopSelf()
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/installer/PackageInstallerInstallerManga.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/installer/PackageInstallerInstallerManga.kt
+@@ -71,7 +71,7 @@
+             )
+             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                 installParams.setRequireUserAction(
+-                    PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED,
++                    PackageInstaller.SessionParams.USER_ACTION_REQUIRED,
+                 )
+             }
+             activeSession = entry to packageInstaller.createSession(installParams)
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstallService.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstallService.kt
+@@ -10,7 +10,6 @@
+ import eu.kanade.tachiyomi.data.notification.Notifications
+ import eu.kanade.tachiyomi.extension.manga.installer.InstallerManga
+ import eu.kanade.tachiyomi.extension.manga.installer.PackageInstallerInstallerManga
+-import eu.kanade.tachiyomi.extension.manga.installer.ShizukuInstallerManga
+ import eu.kanade.tachiyomi.extension.manga.util.MangaExtensionInstaller.Companion.EXTRA_DOWNLOAD_ID
+ import eu.kanade.tachiyomi.util.system.getSerializableExtraCompat
+ import eu.kanade.tachiyomi.util.system.notificationBuilder
+@@ -51,7 +50,6 @@
+                 BasePreferences.ExtensionInstaller.PACKAGEINSTALLER -> PackageInstallerInstallerManga(
+                     this,
+                 )
+-                BasePreferences.ExtensionInstaller.SHIZUKU -> ShizukuInstallerManga(this)
+                 else -> {
+                     logcat(LogPriority.ERROR) { "Not implemented for installer $installerUsed" }
+                     stopSelf()
+--- a/app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt
+@@ -22,7 +22,6 @@
+ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+ import eu.kanade.tachiyomi.util.lang.truncateCenter
+ import logcat.LogPriority
+-import rikka.sui.Sui
+ import tachiyomi.core.common.i18n.stringResource
+ import tachiyomi.core.common.util.system.logcat
+ import tachiyomi.i18n.MR
+@@ -169,8 +168,6 @@
+ 
+ val Context.hasMiuiPackageInstaller get() = isPackageInstalled("com.miui.packageinstaller")
+ 
+-val Context.isShizukuInstalled get() = isPackageInstalled("moe.shizuku.privileged.api") || Sui.isSui()
+-
+ fun Context.launchRequestPackageInstallsPermission() {
+     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+         data = "package:$packageName".toUri()
