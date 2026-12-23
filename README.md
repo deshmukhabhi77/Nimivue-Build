@@ -2,12 +2,12 @@
 
 Public build-only repository for Nimivue by Dhiyugata Systems (under Swaraj Enterprises).
 
-This repository reconstructs the application from the [already public 1.0.7 corresponding-source archive](https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2008), pinned by SHA-256, and a reviewed installer-security overlay to build 1.0.8 (2009). It contains neither private development history nor signing credentials.
+This repository reconstructs the application from the [already public 1.0.7 corresponding-source archive](https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2008), pinned by SHA-256, and a reviewed installer-security and Lunar Wolf branding overlay to build 1.0.9 (2010). It contains neither private development history nor signing credentials.
 
 ## Build and validation
 
-- Run the **Nimivue 1.0.8 unsigned builds** workflow on main using a standard GitHub-hosted Linux runner.
-- Verify the source archive and pre/post SHA-256 of every changed file; run four installer-security checks, Spotless, release unit tests, and the optimized preview build.
+- Run the **Nimivue 1.0.9 unsigned builds** workflow on main using a standard GitHub-hosted Linux runner.
+- Verify the source archive and pre/post SHA-256 of every changed file; run four installer-security checks, three branding checks, Spotless, release unit tests, and the optimized preview build.
 - Preserve and validate the 46 native library entries from the checksum-pinned, previously published 1.0.6 release; strip APK signatures and align to 16 KiB. Upload only unsigned ARM64 and x86-64 candidates plus validation evidence, retained for three days.
 - These are **not installable OTA packages**, and a passing workflow is not physical-device or Play Protect approval. Do not distribute as a release. The official signing, device acceptance, and OTA publication remain separate.
 

@@ -1,4 +1,4 @@
-name: Nimivue 1.0.8 unsigned builds
+name: Nimivue 1.0.9 unsigned builds
 on:
   push:
     branches: [main]
@@ -54,13 +54,13 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew spotlessCheck :app:testReleaseUnitTest :app:assemblePreview -Plab-optimized -Pnimivue-continuity-rc -Pnimivue-version=1.0.8 -Pnimivue-version-code=2009 --console=plain --stacktrace
+          ./gradlew spotlessCheck :app:testReleaseUnitTest :app:assemblePreview -Plab-optimized -Pnimivue-continuity-rc -Pnimivue-version=1.0.9 -Pnimivue-version-code=2010 --console=plain --stacktrace
       - name: Verify native payload and export unsigned candidates
         run: python3 scripts/package_unsigned.py
       - name: Upload unsigned candidates and validation only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: nimivue-1.0.8-2009-UNSIGNED
+          name: nimivue-1.0.9-2010-UNSIGNED
           path: |
             unsigned/*.apk
             unsigned/VALIDATION.json

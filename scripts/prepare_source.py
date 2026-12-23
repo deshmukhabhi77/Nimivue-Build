@@ -57,9 +57,10 @@ def prepare():
     (SOURCE / "scripts").mkdir(exist_ok=True)
     shutil.copyfile(ROOT / "checks/installer_security_test.py", SOURCE / "scripts/installer_security_test.py")
     subprocess.run(["python3", "scripts/installer_security_test.py", "-v"], cwd=SOURCE, check=True)
+    subprocess.run(["python3", str(ROOT / "checks/branding_test.py"), str(SOURCE), "-v"], check=True)
     subprocess.run(["git", "add", "-A"], cwd=SOURCE, check=True)
     subprocess.run(["git", "-c", "user.name=Nimivue Public Build", "-c", "user.email=build@localhost", "commit", "-qm", "Verified public source and security overlay"], cwd=SOURCE, check=True)
-    print("PASS: checksum-pinned public source, 15 verified overlay paths, static security checks; no private history.")
+    print("PASS: checksum-pinned public source, verified security and branding overlay paths, static security checks; no private history.")
 
 
 if __name__ == "__main__":

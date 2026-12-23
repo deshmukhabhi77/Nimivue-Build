@@ -1,7 +1,7 @@
 {
   "NOTICE": {
     "before": "36947edaeb53ce2cc0e2441408860a53abf456611392cb29ecd9cb069f328a91",
-    "after": "a85c29a4482c4dd6d6417abf1c7aaed80417e09bf9e5978c3630431f8556be34"
+    "after": "672676d1dc965f83813042502f4d5b924b3481812829e5b4f5fb61fea0320234"
   },
   "app/build.gradle.kts": {
     "before": "9ce86a03ca64b780ebae8c923b5aa3dd1cc39be8130e16717cf40be45cd3032b",
@@ -13,7 +13,7 @@
   },
   "app/src/main/assets/licenses/NOTICE.txt": {
     "before": "36947edaeb53ce2cc0e2441408860a53abf456611392cb29ecd9cb069f328a91",
-    "after": "a85c29a4482c4dd6d6417abf1c7aaed80417e09bf9e5978c3630431f8556be34"
+    "after": "672676d1dc965f83813042502f4d5b924b3481812829e5b4f5fb61fea0320234"
   },
   "app/src/main/java/eu/kanade/domain/base/BasePreferences.kt": {
     "before": "86ac565a50e087fe155d9c8f95b66d42cc0e1626a2a5ab13f76273721bddd673",
@@ -58,5 +58,25 @@
   "app/src/main/java/eu/kanade/tachiyomi/util/system/ContextExtensions.kt": {
     "before": "c9818e26a9d3a4362e3e8c38606caa419b27707ebb010a765e115204fe139295",
     "after": "c4b0829d35935919dd580c644f2413188cb501570a09675fe4141a98905e47c0"
+  },
+  "app/src/main/java/eu/kanade/presentation/more/LogoHeader.kt": {
+    "before": "77441e0e1df003dcfa92e6bb75a5e08f875d9b64d06ebbbcec6cac7b5073978c",
+    "after": "20667efc2329f26222cdd0171b359e30daf8196406d386447b75145f67a028f8"
+  },
+  "app/src/main/java/eu/kanade/presentation/more/MoreScreen.kt": {
+    "before": "290ba752196bde724591a8a5b279e5d92710614d730f9d7ff364768aee21e3a1",
+    "after": "543cb241384b70a761662baf6aec1ca9a6bf27077463005faf54f09a21cfcfae"
+  },
+  "app/src/main/res/values/nimivue_brand.xml": {
+    "before": "d3bff8d334ea9047573d2d6be2ba6dbd042428e6b6a9a616f965f90b0cce4eb9",
+    "after": "3e2b3c01328d8c3dafce805ff9bd5a9f152c4e7f73e30a06ef4b1d6ec83688ad"
+  },
+  "app/src/main/res/drawable/ic_ani.xml": {
+    "before": "ccaec9ca36fef3cf6c630249e5bf970c2739f3c549942587ffe7428f8d979457",
+    "after": null
+  },
+  "app/src/debug/res/drawable/ic_launcher_foreground.xml": {
+    "before": "ccaec9ca36fef3cf6c630249e5bf970c2739f3c549942587ffe7428f8d979457",
+    "after": null
   }
 }

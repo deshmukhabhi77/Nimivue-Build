@@ -6,8 +6,8 @@
  
 -Corresponding source for Nimivue 1.0.7 (2008):
 -https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2008
-+Corresponding source for Nimivue 1.0.8 (2009):
-+https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2009
++Corresponding source for Nimivue 1.0.9 (2010):
++https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2010
  See the corresponding-source archive and its build and installation instructions.
  The GPL-covered combined distribution is under GPL version 3; original component
  licenses, copyright notices, and applicable recipient rights are retained.
@@ -59,8 +59,8 @@
  
 -Corresponding source for Nimivue 1.0.7 (2008):
 -https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2008
-+Corresponding source for Nimivue 1.0.8 (2009):
-+https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2009
++Corresponding source for Nimivue 1.0.9 (2010):
++https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2010
  See the corresponding-source archive and its build and installation instructions.
  The GPL-covered combined distribution is under GPL version 3; original component
  licenses, copyright notices, and applicable recipient rights are retained.
@@ -286,3 +286,35 @@
  fun Context.launchRequestPackageInstallsPermission() {
      Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
          data = "package:$packageName".toUri()
+--- a/app/src/main/java/eu/kanade/presentation/more/LogoHeader.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/LogoHeader.kt
+@@ -27,7 +27,7 @@
+         horizontalAlignment = Alignment.CenterHorizontally,
+     ) {
+         Icon(
+-            painter = painterResource(R.drawable.ic_ani),
++            painter = painterResource(R.drawable.ic_launcher_foreground),
+             contentDescription = null,
+             tint = Color.Unspecified,
+             modifier = Modifier
+--- a/app/src/main/java/eu/kanade/presentation/more/MoreScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/MoreScreen.kt
+@@ -104,7 +104,7 @@
+                         horizontalArrangement = Arrangement.spacedBy(10.dp),
+                     ) {
+                         Icon(
+-                            painter = painterResource(R.drawable.ic_ani),
++                            painter = painterResource(R.drawable.ic_launcher_foreground),
+                             contentDescription = null,
+                             tint = Color.Unspecified,
+                             modifier = Modifier.size(36.dp),
+--- a/app/src/main/res/values/nimivue_brand.xml
++++ b/app/src/main/res/values/nimivue_brand.xml
+@@ -1,5 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
++    <!-- Legacy in-app logo alias: always use the approved Lunar Wolf artwork. -->
++    <item type="drawable" name="ic_ani">@drawable/ic_launcher_foreground</item>
+     <string name="app_name" translatable="false">Nimivue</string>
+     <string name="nimivue_wordmark" translatable="false">Nimivue</string>
+     <string name="nimivue_tagline" translatable="false">Discover. Watch. Read.</string>
