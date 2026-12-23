@@ -44,7 +44,12 @@ def prepare():
     subprocess.run(["git", "init", "-q"], cwd=SOURCE, check=True)
     manifest = json.loads((ROOT / "overlay/manifest.json").read_text())
     for filename, row in manifest.items():
-        assert digest(SOURCE / filename) == row["before"], filename
+        target = SOURCE / filename
+        assert target.resolve().is_relative_to(SOURCE.resolve()), filename
+        if row["before"] is None:
+            assert not target.exists() and row["after"], filename
+        else:
+            assert digest(target) == row["before"], filename
     patch = ROOT / "overlay/security.patch"
     subprocess.run(["git", "apply", "--check", str(patch)], cwd=SOURCE, check=True)
     subprocess.run(["git", "apply", str(patch)], cwd=SOURCE, check=True)

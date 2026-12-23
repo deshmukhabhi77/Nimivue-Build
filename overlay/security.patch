@@ -6,8 +6,8 @@
  
 -Corresponding source for Nimivue 1.0.7 (2008):
 -https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2008
-+Corresponding source for Nimivue 1.0.9 (2010):
-+https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2010
++Corresponding source for Nimivue 1.0.10 (2011):
++https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2011
  See the corresponding-source archive and its build and installation instructions.
  The GPL-covered combined distribution is under GPL version 3; original component
  licenses, copyright notices, and applicable recipient rights are retained.
@@ -59,8 +59,8 @@
  
 -Corresponding source for Nimivue 1.0.7 (2008):
 -https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2008
-+Corresponding source for Nimivue 1.0.9 (2010):
-+https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2010
++Corresponding source for Nimivue 1.0.10 (2011):
++https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2011
  See the corresponding-source archive and its build and installation instructions.
  The GPL-covered combined distribution is under GPL version 3; original component
  licenses, copyright notices, and applicable recipient rights are retained.
@@ -318,3 +318,495 @@
      <string name="app_name" translatable="false">Nimivue</string>
      <string name="nimivue_wordmark" translatable="false">Nimivue</string>
      <string name="nimivue_tagline" translatable="false">Discover. Watch. Read.</string>
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/NimiEngineCard.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/NimiEngineCard.kt
+new file mode 100644
+index 0000000..ca201bf
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/NimiEngineCard.kt
+@@ -0,0 +1,184 @@
++package eu.kanade.presentation.more.settings.screen
++
++import androidx.compose.foundation.BorderStroke
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.selection.selectable
++import androidx.compose.foundation.selection.selectableGroup
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.outlined.Speed
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.Icon
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.RadioButton
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import eu.kanade.presentation.nimivue.rememberNimivuePalette
++import eu.kanade.tachiyomi.R
++import eu.kanade.tachiyomi.data.engine.EngineMode
++import eu.kanade.tachiyomi.data.engine.NimiEngine
++import eu.kanade.tachiyomi.util.system.DeviceUtil
++
++private val EngineMode.label: Int
++    get() = when (this) {
++        EngineMode.ECO -> R.string.nimi_engine_eco
++        EngineMode.BALANCED -> R.string.nimi_engine_balanced
++        EngineMode.TURBO -> R.string.nimi_engine_turbo
++    }
++
++private val EngineMode.description: Int
++    get() = when (this) {
++        EngineMode.ECO -> R.string.nimi_engine_eco_info
++        EngineMode.BALANCED -> R.string.nimi_engine_balanced_info
++        EngineMode.TURBO -> R.string.nimi_engine_turbo_info
++    }
++
++@Composable
++internal fun NimiEngineCard() {
++    val context = LocalContext.current
++    val palette = rememberNimivuePalette()
++    var saved by rememberSaveable { mutableStateOf(NimiEngine.mode(context)) }
++    var pending by rememberSaveable { mutableStateOf<EngineMode?>(null) }
++    val shape = RoundedCornerShape(18.dp)
++    Surface(
++        modifier = Modifier
++            .fillMaxWidth()
++            .padding(horizontal = 16.dp)
++            .clip(shape)
++            .clickable(role = Role.Button) { pending = saved },
++        color = palette.dock,
++        shape = shape,
++        border = BorderStroke(1.dp, palette.edge),
++    ) {
++        Row(
++            modifier = Modifier.padding(14.dp),
++            horizontalArrangement = Arrangement.spacedBy(12.dp),
++            verticalAlignment = Alignment.CenterVertically,
++        ) {
++            Box(
++                modifier = Modifier
++                    .size(40.dp)
++                    .background(palette.orb, RoundedCornerShape(13.dp)),
++                contentAlignment = Alignment.Center,
++            ) {
++                Icon(Icons.Outlined.Speed, contentDescription = null, tint = palette.onOrb)
++            }
++            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
++                Text(
++                    text = stringResource(R.string.nimi_engine_title),
++                    color = palette.activeLabel,
++                    style = MaterialTheme.typography.titleMedium,
++                    fontWeight = FontWeight.SemiBold,
++                )
++                Text(
++                    text = stringResource(R.string.nimi_engine_summary, stringResource(saved.label)),
++                    color = palette.inactive,
++                    style = MaterialTheme.typography.bodySmall,
++                )
++            }
++        }
++    }
++
++    val choice = pending ?: return
++    AlertDialog(
++        onDismissRequest = { pending = null },
++        title = { Text(stringResource(R.string.nimi_engine_title)) },
++        text = { EngineOptions(choice) { pending = it } },
++        confirmButton = {
++            TextButton(
++                onClick = {
++                    NimiEngine.save(context, choice)
++                    saved = choice
++                    pending = null
++                },
++            ) {
++                Text(stringResource(R.string.nimi_engine_apply))
++            }
++        },
++        dismissButton = {
++            TextButton(onClick = { pending = null }) {
++                Text(stringResource(android.R.string.cancel))
++            }
++        },
++    )
++}
++
++@Composable
++private fun EngineOptions(choice: EngineMode, onSelect: (EngineMode) -> Unit) {
++    val context = LocalContext.current
++    val palette = rememberNimivuePalette()
++    val lowRam = DeviceUtil.isLowRamDevice(context)
++    val saver = NimiEngine.batterySaver(context)
++    val limits = NimiEngine.limits(choice, lowRam, saver)
++    Column(
++        modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup(),
++        verticalArrangement = Arrangement.spacedBy(10.dp),
++    ) {
++        EngineMode.entries.forEach { mode ->
++            val selected = choice == mode
++            val shape = RoundedCornerShape(16.dp)
++            Surface(
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .clip(shape)
++                    .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(mode) }),
++                shape = shape,
++                border = BorderStroke(1.dp, if (selected) palette.orb else palette.edge),
++                color = if (selected) palette.dock else MaterialTheme.colorScheme.surfaceContainerLow,
++            ) {
++                Row(
++                    modifier = Modifier.padding(12.dp),
++                    horizontalArrangement = Arrangement.spacedBy(12.dp),
++                    verticalAlignment = Alignment.CenterVertically,
++                ) {
++                    RadioButton(selected = selected, onClick = null)
++                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
++                        Text(
++                            text = stringResource(mode.label),
++                            style = MaterialTheme.typography.titleSmall,
++                            color = if (selected) palette.activeLabel else MaterialTheme.colorScheme.onSurface,
++                        )
++                        Text(
++                            text = stringResource(mode.description),
++                            style = MaterialTheme.typography.bodySmall,
++                            color = if (selected) palette.inactive else MaterialTheme.colorScheme.onSurfaceVariant,
++                        )
++                    }
++                }
++            }
++        }
++        if (lowRam || saver) {
++            val message = if (lowRam) R.string.nimi_engine_low_ram else R.string.nimi_engine_saver
++            Text(stringResource(message), style = MaterialTheme.typography.labelLarge)
++        }
++        Text(
++            text = stringResource(R.string.nimi_engine_limits, limits.searchSlots, limits.cachePercent),
++            style = MaterialTheme.typography.labelLarge,
++        )
++        Text(stringResource(R.string.nimi_engine_hint), style = MaterialTheme.typography.bodySmall)
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt
+index 78e020f..52b9a14 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt
+@@ -146,6 +146,7 @@ object SettingsMainScreen : Screen() {
+                         item(key = "nimivue-version") {
+                             VersionCard { navigator.navigate(NimivueUpdatesScreen(), false) }
+                         }
++                        item(key = "nimivue-engine") { NimiEngineCard() }
+                         itemsIndexed(items.chunked(columns), key = { index, _ -> index }) { rowIndex, row ->
+                             Row(
+                                 modifier = Modifier
+@@ -227,6 +228,7 @@ object SettingsMainScreen : Screen() {
+                             )
+                         }
+                     }
++                    item(key = "nimivue-engine") { NimiEngineCard() }
+                 }
+             },
+         )
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/App.kt b/app/src/main/java/eu/kanade/tachiyomi/App.kt
+index 26df54d..c952dad 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/App.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/App.kt
+@@ -19,6 +19,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
+ import androidx.lifecycle.lifecycleScope
+ import coil3.ImageLoader
+ import coil3.SingletonImageLoader
++import coil3.memory.MemoryCache
+ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+ import coil3.request.allowRgb565
+ import coil3.request.crossfade
+@@ -39,6 +40,7 @@ import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher
+ import eu.kanade.tachiyomi.data.coil.MangaCoverKeyer
+ import eu.kanade.tachiyomi.data.coil.MangaKeyer
+ import eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder
++import eu.kanade.tachiyomi.data.engine.NimiEngine
+ import eu.kanade.tachiyomi.data.notification.Notifications
+ import eu.kanade.tachiyomi.di.AppModule
+ import eu.kanade.tachiyomi.di.PreferenceModule
+@@ -203,15 +205,18 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
+             }
+ 
+             val lowRamDevice = DeviceUtil.isLowRamDevice(this@App)
+-            val crossfadeDuration = if (lowRamDevice) 90 else 150
+-            crossfade((crossfadeDuration * this@App.animatorDurationScale).toInt())
++            val limits = NimiEngine.limits(NimiEngine.mode(context), lowRamDevice, NimiEngine.batterySaver(context))
++            memoryCache {
++                MemoryCache.Builder()
++                    .maxSizePercent(context, limits.cachePercent / 100.0)
++                    .build()
++            }
++            crossfade((limits.fadeMillis * this@App.animatorDurationScale).toInt())
+             allowRgb565(lowRamDevice)
+             if (networkPreferences.verboseLogging().get()) logger(DebugLogger())
+ 
+-            // Limit simultaneous fetches and decodes further on low-RAM devices.
+-            // Keep the original concurrency on other devices.
+-            fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(if (lowRamDevice) 4 else 8))
+-            decoderCoroutineContext(Dispatchers.IO.limitedParallelism(if (lowRamDevice) 2 else 3))
++            fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(limits.fetchWorkers))
++            decoderCoroutineContext(Dispatchers.IO.limitedParallelism(limits.decodeWorkers))
+         }
+             .build()
+     }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/engine/NimiEngine.kt b/app/src/main/java/eu/kanade/tachiyomi/data/engine/NimiEngine.kt
+new file mode 100644
+index 0000000..d904e36
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/engine/NimiEngine.kt
+@@ -0,0 +1,47 @@
++package eu.kanade.tachiyomi.data.engine
++
++import android.content.Context
++import android.os.PowerManager
++import eu.kanade.tachiyomi.util.system.DeviceUtil
++
++internal enum class EngineMode {
++    ECO,
++    BALANCED,
++    TURBO,
++}
++
++internal data class EngineLimits(
++    val cachePercent: Int,
++    val fetchWorkers: Int,
++    val decodeWorkers: Int,
++    val searchSlots: Int,
++    val fadeMillis: Int,
++)
++
++internal object NimiEngine {
++    private const val FILE = "nimivue_engine"
++    private const val KEY = "performance_mode"
++
++    fun parse(name: String?): EngineMode = EngineMode.entries.find { it.name == name } ?: EngineMode.BALANCED
++
++    fun mode(context: Context): EngineMode = parse(context.getSharedPreferences(FILE, 0).getString(KEY, null))
++
++    fun save(context: Context, mode: EngineMode) {
++        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, mode.name).apply()
++    }
++
++    fun batterySaver(context: Context): Boolean =
++        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
++
++    fun current(context: Context): EngineLimits =
++        limits(mode(context), DeviceUtil.isLowRamDevice(context), batterySaver(context))
++
++    fun limits(mode: EngineMode, lowRam: Boolean, powerSave: Boolean): EngineLimits {
++        return when {
++            lowRam -> EngineLimits(8, 3, 1, 2, 0)
++            powerSave || mode == EngineMode.ECO -> EngineLimits(10, 4, 2, 2, 0)
++            mode == EngineMode.TURBO -> EngineLimits(25, 10, 4, 6, 80)
++            else -> EngineLimits(20, 8, 3, 4, 150)
++        }
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt
+index 074c8df..ae605d7 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt
+@@ -2,6 +2,7 @@
+ 
+ package eu.kanade.tachiyomi.ui.browse.anime.source.globalsearch
+ 
++import android.app.Application
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.Immutable
+ import androidx.compose.runtime.produceState
+@@ -10,6 +11,7 @@ import cafe.adriel.voyager.core.model.screenModelScope
+ import eu.kanade.domain.entries.anime.model.toDomainAnime
+ import eu.kanade.domain.source.service.SourcePreferences
+ import eu.kanade.tachiyomi.animesource.AnimeSource
++import eu.kanade.tachiyomi.data.engine.NimiEngine
+ import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
+ import kotlinx.collections.immutable.PersistentMap
+ import kotlinx.collections.immutable.mutate
+@@ -24,7 +26,8 @@ import kotlinx.coroutines.flow.filterNotNull
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.withContext
++import kotlinx.coroutines.sync.Semaphore
++import kotlinx.coroutines.sync.withPermit
+ import tachiyomi.core.common.preference.toggle
+ import tachiyomi.domain.entries.anime.interactor.GetAnime
+ import tachiyomi.domain.entries.anime.interactor.NetworkToLocalAnime
+@@ -43,7 +46,6 @@ abstract class AnimeSearchScreenModel(
+     private val preferences: SourcePreferences = Injekt.get(),
+ ) : StateScreenModel<AnimeSearchScreenModel.State>(initialState) {
+ 
+-    private val coroutineDispatcher = Dispatchers.IO.limitedParallelism(5)
+     private var searchJob: Job? = null
+ 
+     private val enabledLanguages = sourcePreferences.enabledLanguages().get()
+@@ -151,13 +153,14 @@ abstract class AnimeSearchScreenModel(
+         }
+ 
+         searchJob = screenModelScope.launch(Dispatchers.IO) {
++            val permits = Semaphore(NimiEngine.current(Injekt.get<Application>()).searchSlots)
+             sources.map { source ->
+                 async {
+                     if (state.value.items[source] !is AnimeSearchItemResult.Loading) {
+                         return@async
+                     }
+                     try {
+-                        val page = withContext(coroutineDispatcher) {
++                        val page = permits.withPermit {
+                             source.getSearchAnime(1, query, source.getFilterList())
+                         }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt
+index 4bb5036..387cb79 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt
+@@ -2,6 +2,7 @@
+ 
+ package eu.kanade.tachiyomi.ui.browse.manga.source.globalsearch
+ 
++import android.app.Application
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.Immutable
+ import androidx.compose.runtime.produceState
+@@ -9,6 +10,7 @@ import cafe.adriel.voyager.core.model.StateScreenModel
+ import cafe.adriel.voyager.core.model.screenModelScope
+ import eu.kanade.domain.entries.manga.model.toDomainManga
+ import eu.kanade.domain.source.service.SourcePreferences
++import eu.kanade.tachiyomi.data.engine.NimiEngine
+ import eu.kanade.tachiyomi.extension.manga.MangaExtensionManager
+ import eu.kanade.tachiyomi.source.CatalogueSource
+ import kotlinx.collections.immutable.PersistentMap
+@@ -24,7 +26,8 @@ import kotlinx.coroutines.flow.filterNotNull
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.withContext
++import kotlinx.coroutines.sync.Semaphore
++import kotlinx.coroutines.sync.withPermit
+ import tachiyomi.core.common.preference.toggle
+ import tachiyomi.domain.entries.manga.interactor.GetManga
+ import tachiyomi.domain.entries.manga.interactor.NetworkToLocalManga
+@@ -43,7 +46,6 @@ abstract class MangaSearchScreenModel(
+     private val preferences: SourcePreferences = Injekt.get(),
+ ) : StateScreenModel<MangaSearchScreenModel.State>(initialState) {
+ 
+-    private val coroutineDispatcher = Dispatchers.IO.limitedParallelism(5)
+     private var searchJob: Job? = null
+ 
+     private val enabledLanguages = sourcePreferences.enabledLanguages().get()
+@@ -151,13 +153,14 @@ abstract class MangaSearchScreenModel(
+             )
+         }
+         searchJob = screenModelScope.launch(Dispatchers.IO) {
++            val permits = Semaphore(NimiEngine.current(Injekt.get<Application>()).searchSlots)
+             sources.map { source ->
+                 async {
+                     if (state.value.items[source] !is MangaSearchItemResult.Loading) {
+                         return@async
+                     }
+                     try {
+-                        val page = withContext(coroutineDispatcher) {
++                        val page = permits.withPermit {
+                             source.getSearchManga(1, query, source.getFilterList())
+                         }
+ 
+diff --git a/app/src/main/res/values/nimivue_engine.xml b/app/src/main/res/values/nimivue_engine.xml
+new file mode 100644
+index 0000000..0a6c6b8
+--- /dev/null
++++ b/app/src/main/res/values/nimivue_engine.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="nimi_engine_title">Nimi Engine 2.0</string>
++    <string name="nimi_engine_summary">%1$s · Covers and global search</string>
++    <string name="nimi_engine_eco">Eco</string>
++    <string name="nimi_engine_balanced">Balanced</string>
++    <string name="nimi_engine_turbo">Turbo</string>
++    <string name="nimi_engine_eco_info">Use less memory for covers and skip fades.</string>
++    <string name="nimi_engine_balanced_info">Balance cover caching with anime and manga searches.</string>
++    <string name="nimi_engine_turbo_info">Search more sources at once and keep more covers in memory.</string>
++    <string name="nimi_engine_limits">Up to %1$d sources per search · %2$d%% image cache budget</string>
++    <string name="nimi_engine_low_ram">Low memory limits apply on this device.</string>
++    <string name="nimi_engine_saver">Battery Saver temporarily applies Eco limits.</string>
++    <string name="nimi_engine_hint">Search limits apply to your next query. Restart Nimivue to apply cover settings.</string>
++    <string name="nimi_engine_apply">Apply</string>
++</resources>
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/data/engine/NimiEngineTest.kt b/app/src/test/java/eu/kanade/tachiyomi/data/engine/NimiEngineTest.kt
+new file mode 100644
+index 0000000..a9902e8
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/tachiyomi/data/engine/NimiEngineTest.kt
+@@ -0,0 +1,48 @@
++package eu.kanade.tachiyomi.data.engine
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class NimiEngineTest {
++    @Test
++    fun restoresKnownModesAndDefaultsSafely() {
++        assertEquals(EngineMode.BALANCED, NimiEngine.parse(null))
++        assertEquals(EngineMode.BALANCED, NimiEngine.parse("unknown"))
++        EngineMode.entries.forEach { assertEquals(it, NimiEngine.parse(it.name)) }
++    }
++
++    @Test
++    fun boundsSearchAndCoverWork() {
++        val normal = EngineMode.entries.map { NimiEngine.limits(it, lowRam = false, powerSave = false) }
++        assertEquals(listOf(2, 4, 6), normal.map { it.searchSlots })
++        assertEquals(listOf(10, 20, 25), normal.map { it.cachePercent })
++        assertEquals(listOf(4, 8, 10), normal.map { it.fetchWorkers })
++        assertEquals(listOf(2, 3, 4), normal.map { it.decodeWorkers })
++    }
++
++    @Test
++    fun batterySaverOverridesTurboWithoutChangingStoredMode() {
++        val eco = NimiEngine.limits(EngineMode.ECO, lowRam = false, powerSave = false)
++        EngineMode.entries.forEach {
++            assertEquals(eco, NimiEngine.limits(it, lowRam = false, powerSave = true))
++        }
++    }
++
++    @Test
++    fun lowMemoryCapWinsEvenWithPowerSavingEnabled() {
++        EngineMode.entries.forEach { mode ->
++            listOf(true, false).forEach { saver ->
++                val limits = NimiEngine.limits(mode, lowRam = true, powerSave = saver)
++                assertEquals(EngineLimits(8, 3, 1, 2, 0), limits)
++            }
++        }
++    }
++
++    @Test
++    fun ecoSkipsTransitionsAndKeepsTheCacheAvailable() {
++        val limits = NimiEngine.limits(EngineMode.ECO, lowRam = false, powerSave = false)
++        assertEquals(0, limits.fadeMillis)
++        assertTrue(limits.cachePercent > 0)
++    }
++}
