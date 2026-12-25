@@ -12,7 +12,7 @@
     "before": "7b99a86828910354a074598df6987323633e6140eb2ba440f5315b756bf97cef"
   },
   "app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt": {
-    "after": "be54f0d766af668fc017719c7070f8db8d6a4f628d2e1283d3b84c7fc39134cd",
+    "after": "061189fabcafd4b993ba8acc839909714586983c06ac7fc8eccb6eb56c029e4e",
     "before": "f6de06e32ac3f324ddb2f9bc4b61d62365ac545a7a9db78265d6dc7c17ead5c6"
   },
   "app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicyTest.kt": {
