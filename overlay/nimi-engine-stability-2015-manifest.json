@@ -29,7 +29,7 @@
   },
   "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt": {
     "before": "c11a3f1d585b1a271a6a09a3ed5485016bf2a3c6b6961a0770a6c7436450d07a",
-    "after": "9ae40c5e84a699efa443365acd3d5174d0b1ce53f19520cf7cd08bd680ea798d"
+    "after": "8595335b78335d2dfc5d69fda381ae474c0fd463ed4766b9d2fdc0e91ddd30af"
   },
   "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicy.kt": {
     "before": "572ef98fa31c04a52dd07772e21ad734ea1b45eb3f0b1281d4617c1e47a01f61",

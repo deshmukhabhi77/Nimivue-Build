@@ -420,13 +420,14 @@ index a1c985c..9a56628 100644
  
      private fun getPropertyInt(property: String): Int? {
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
-index 7f6901f..2796471 100644
+index 7f6901f..66b12f0 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
-@@ -153,21 +153,46 @@ class PlayerActivity : BaseActivity() {
+@@ -153,21 +153,47 @@ class PlayerActivity : BaseActivity() {
  
      @Volatile
      private var playbackVisible = false
++
 +    @Volatile
 +    private var screenLockExit = false
      private var screenOffReceiverRegistered = false
@@ -443,9 +444,9 @@ index 7f6901f..2796471 100644
          keyguardLocked = keyguardManager.isKeyguardLocked,
 -        visible = playbackVisible && playerReady,
 +        visible = playbackVisible && playerReady && !screenLockExit,
-         finishing = isFinishing || isDestroyed,
-     )
- 
++        finishing = isFinishing || isDestroyed,
++    )
++
 +    private fun screenLocked(): Boolean = PlayerStabilityPolicy.mustReleaseOnLock(
 +        screenInteractive = powerManager.isInteractive,
 +        keyguardLocked = keyguardManager.isKeyguardLocked,
@@ -454,9 +455,9 @@ index 7f6901f..2796471 100644
 +    private fun canLoadNativeVideo(): Boolean = PlayerStabilityPolicy.canLoadNativeVideo(
 +        ready = playerReady,
 +        lockExit = screenLockExit,
-+        finishing = isFinishing || isDestroyed,
-+    )
-+
+         finishing = isFinishing || isDestroyed,
+     )
+ 
 +    private fun releaseForScreenLock() {
 +        if (screenLockExit || !playerReady || isFinishing || isDestroyed) return
 +        // Pausing alone leaves native decoder/output resources allocated. Save progress,
@@ -472,7 +473,7 @@ index 7f6901f..2796471 100644
      private fun pauseForHiddenScreen() {
          viewModel.pause()
          window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-@@ -377,6 +402,11 @@ class PlayerActivity : BaseActivity() {
+@@ -377,6 +403,11 @@ class PlayerActivity : BaseActivity() {
  
      override fun onPause() {
          viewModel.saveCurrentEpisodeWatchingProgress()
@@ -484,7 +485,7 @@ index 7f6901f..2796471 100644
  
          val pausePlayback = PlayerStabilityPolicy.shouldPauseOnPause(
              inPictureInPicture = isInPictureInPictureMode,
-@@ -400,6 +430,11 @@ class PlayerActivity : BaseActivity() {
+@@ -400,6 +431,11 @@ class PlayerActivity : BaseActivity() {
  
      override fun onStop() {
          // A stopped activity is not visible, including a hidden or locked PiP window.
@@ -496,7 +497,7 @@ index 7f6901f..2796471 100644
          playbackVisible = false
          player.isExiting = true
          pauseForHiddenScreen()
-@@ -449,6 +484,10 @@ class PlayerActivity : BaseActivity() {
+@@ -449,6 +485,10 @@ class PlayerActivity : BaseActivity() {
  
      override fun onStart() {
          super.onStart()
@@ -507,7 +508,7 @@ index 7f6901f..2796471 100644
          playbackVisible = true
          player.isExiting = false
          setPictureInPictureParams(createPipParams())
-@@ -705,6 +744,11 @@ class PlayerActivity : BaseActivity() {
+@@ -705,6 +745,11 @@ class PlayerActivity : BaseActivity() {
      }
  
      override fun onResume() {
@@ -519,7 +520,7 @@ index 7f6901f..2796471 100644
          if (!player.isExiting) {
              super.onResume()
              return
-@@ -763,7 +807,7 @@ class PlayerActivity : BaseActivity() {
+@@ -763,7 +808,7 @@ class PlayerActivity : BaseActivity() {
      }
  
      internal fun onObserverEvent(property: String, value: Boolean) {
@@ -528,7 +529,7 @@ index 7f6901f..2796471 100644
          // Reject late file-load/script resumes even after the activity has stopped.
          if (property == "pause" && !value && !canResumePlayback()) {
              pauseForHiddenScreen()
-@@ -1141,7 +1185,7 @@ class PlayerActivity : BaseActivity() {
+@@ -1141,7 +1186,7 @@ class PlayerActivity : BaseActivity() {
      }
  
      fun setVideo(video: Video?, position: Long? = null) {
@@ -537,7 +538,7 @@ index 7f6901f..2796471 100644
          if (video == null) return
          httpServer?.stop()
          httpServer = null
-@@ -1202,15 +1246,7 @@ class PlayerActivity : BaseActivity() {
+@@ -1202,15 +1247,7 @@ class PlayerActivity : BaseActivity() {
                      viewModel.updateVideo(newVideo)
                  }
  
@@ -554,7 +555,7 @@ index 7f6901f..2796471 100644
              }
          }
      }
-@@ -1238,15 +1274,7 @@ class PlayerActivity : BaseActivity() {
+@@ -1238,15 +1275,7 @@ class PlayerActivity : BaseActivity() {
              val torrent = torrentServerApi.uploadTorrent(videoInputStream!!, title, false)
              val torrentUrl = torrentServerUtils.getTorrentPlayLink(torrent, 0)
  
@@ -571,7 +572,7 @@ index 7f6901f..2796471 100644
              return
          }
  
-@@ -1264,15 +1292,19 @@ class PlayerActivity : BaseActivity() {
+@@ -1264,15 +1293,19 @@ class PlayerActivity : BaseActivity() {
          val currentTorrent = torrentServerApi.addTorrent(videoUrl, title, "", "", false)
          val videoTorrentUrl = torrentServerUtils.getTorrentPlayLink(currentTorrent, index)
  
