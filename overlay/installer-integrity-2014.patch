@@ -195,10 +195,10 @@ index 719eccb..46f7723 100644
                  )
              }
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
-index 9fd0298..8f53cc9 100644
+index 9fd0298..27fc99d 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
-@@ -9,12 +9,15 @@ import android.os.Build
+@@ -9,10 +9,13 @@ import android.os.Build
  import android.os.Environment
  import androidx.core.content.ContextCompat
  import androidx.core.content.getSystemService
@@ -207,13 +207,11 @@ index 9fd0298..8f53cc9 100644
  import eu.kanade.domain.base.BasePreferences
  import eu.kanade.tachiyomi.extension.ExtensionInstallSecurityPolicy
  import eu.kanade.tachiyomi.extension.InstallStep
- import eu.kanade.tachiyomi.extension.manga.installer.InstallerManga
- import eu.kanade.tachiyomi.extension.manga.model.MangaExtension
 +import eu.kanade.tachiyomi.extension.extensionArchiveSigners
 +import eu.kanade.tachiyomi.extension.installedExtensionSigner
+ import eu.kanade.tachiyomi.extension.manga.installer.InstallerManga
+ import eu.kanade.tachiyomi.extension.manga.model.MangaExtension
  import eu.kanade.tachiyomi.util.storage.getUriCompat
- import eu.kanade.tachiyomi.util.system.isPackageInstalled
- import kotlinx.coroutines.CancellationException
 @@ -30,6 +33,7 @@ import kotlinx.coroutines.flow.onCompletion
  import kotlinx.coroutines.flow.transformWhile
  import kotlinx.coroutines.withContext
