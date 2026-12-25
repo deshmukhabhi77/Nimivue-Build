@@ -34,7 +34,49 @@ class InstallerSecurityTest(unittest.TestCase):
     def test_legacy_installer_preference_falls_back(self):
         pref = (JAVA / "domain/base/ExtensionInstallerPreference.kt").read_text()
         self.assertIn("it != ExtensionInstaller.SHIZUKU", pref)
-        self.assertIn("ExtensionInstaller.SHIZUKU -> return defaultValue()", pref)
+        self.assertIn("ExtensionInstaller.PRIVATE", pref)
+        self.assertIn("ExtensionInstaller.SHIZUKU, ExtensionInstaller.PRIVATE -> return defaultValue()", pref)
+
+    def test_callbacks_are_private_and_session_bound(self):
+        for kind in ("anime", "manga"):
+            cap = kind.title()
+            base = JAVA / "tachiyomi/extension" / kind
+            system = (base / "installer" / f"PackageInstallerInstaller{cap}.kt").read_text()
+            self.assertIn("RECEIVER_NOT_EXPORTED", system)
+            self.assertNotIn("RECEIVER_EXPORTED", system)
+            self.assertIn("matchesCallback", system)
+            self.assertIn("PackageInstaller.EXTRA_SESSION_ID", system)
+            self.assertIn("MATCH_SYSTEM_ONLY", system)
+            self.assertIn("FLAG_GRANT_PREFIX_URI_PERMISSION", system)
+
+    def test_downloads_are_verified_and_private_install_is_removed(self):
+        for kind in ("anime", "manga"):
+            cap = kind.title()
+            base = JAVA / "tachiyomi/extension" / kind / "util"
+            installer = (base / f"{cap}ExtensionInstaller.kt").read_text()
+            self.assertNotIn("DownloadCompletionReceiver", installer)
+            self.assertIn("STATUS_SUCCESSFUL", installer)
+            self.assertIn("matchesArchive", installer)
+            self.assertIn("File.createTempFile", installer)
+            self.assertNotIn("installPrivateExtensionFile", (base / f"{cap}ExtensionLoader.kt").read_text())
+            self.assertIn("MATCH_SYSTEM_ONLY", (base / f"{cap}ExtensionInstallActivity.kt").read_text())
+
+    def test_backups_never_install_apks_or_grant_new_repo_trust(self):
+        base = JAVA / "tachiyomi/data/backup/restore/restorers"
+        restore = (base / "ExtensionsRestorer.kt").read_text()
+        self.assertNotIn("writeBytes", restore)
+        self.assertNotIn("startActivity", restore)
+        for name in ("AnimeExtensionStoreRestorer", "MangaExtensionRepoRestorer"):
+            repo = (base / f"{name}.kt").read_text()
+            self.assertIn("manual review", repo)
+            self.assertNotIn("upsert(", repo)
+            self.assertNotIn("insert(", repo)
+
+    def test_unverified_legacy_updater_is_retired(self):
+        updater = (JAVA / "tachiyomi/data/updater/AppUpdateDownloadJob.kt").read_text()
+        self.assertIn("Result.failure()", updater)
+        self.assertNotIn("downloadApk(", updater)
+        self.assertNotIn("promptInstall(", (JAVA / "tachiyomi/data/updater/AppUpdateNotifier.kt").read_text())
 
     def test_withdrawn_or_changed_ota_is_rejected_at_install(self):
         client = (JAVA / "tachiyomi/data/updater/NimivueBetaUpdateClient.kt").read_text()
