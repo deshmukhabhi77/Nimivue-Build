@@ -1,0 +1,86 @@
+name: Nimivue 1.0.13 (2014) unsigned Nimi Fast build
+on:
+  push:
+    branches: [nimi-fast-2014]
+    paths:
+      - '.github/workflows/unsigned-build-2014.yml'
+      - 'scripts/**'
+      - 'overlay/**'
+      - 'checks/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: unsigned-build-2014
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == 'deshmukhabhi77/Nimivue-Build' && github.ref == 'refs/heads/nimi-fast-2014'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reconstruct and verify public source
+        run: python3 scripts/prepare_source.py
+      - uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Cache public Gradle dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: public-gradle-8.13-v1-${{ runner.os }}-${{ hashFiles('source/gradle/libs.versions.toml', 'source/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Ensure SDK dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GitHub's standard Ubuntu image already supplies the Android SDK.
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" --version
+          missing=()
+          [[ -s "$ANDROID_HOME/platforms/android-36/android.jar" ]] || missing+=("platforms;android-36")
+          [[ -x "$ANDROID_HOME/build-tools/35.0.1/aapt2" ]] || missing+=("build-tools;35.0.1")
+          [[ -s "$ANDROID_HOME/ndk/27.1.12297006/source.properties" ]] || missing+=("ndk;27.1.12297006")
+          if (( ${#missing[@]} )); then "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "${missing[@]}"; fi
+      - name: Format, test and build optimized preview
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew spotlessCheck :app:testReleaseUnitTest :app:assemblePreview -Plab-optimized -Pnimivue-continuity-rc -Pnimivue-version=1.0.13 -Pnimivue-version-code=2014 --console=plain --stacktrace
+      - name: Confirm player stability and installer security tests ran
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          cases = [case for p in Path("source/app/build/test-results/testReleaseUnitTest").rglob("TEST-*.xml")
+                   for case in ET.parse(p).iter("testcase") if case.get("classname", "").endswith(".PlayerStabilityPolicyTest")]
+          assert len({c.get("name") for c in cases}) == 9 and all(not list(c.iterfind("failure")) and
+              c.find("error") is None and c.find("skipped") is None for c in cases)
+          security = [case for p in Path("source/app/build/test-results/testReleaseUnitTest").rglob("TEST-*.xml")
+                      for case in ET.parse(p).iter("testcase") if case.get("classname", "").endswith(".ExtensionInstallSecurityPolicyTest")]
+          assert len({c.get("name") for c in security}) == 3 and all(case.find("failure") is None and
+              case.find("error") is None and case.find("skipped") is None for case in security)
+          print("Player stability tests passed:", len(cases), "Installer security tests passed:", len(security))
+          PY
+      - name: Verify native payload and export unsigned candidates
+        run: python3 scripts/package_unsigned.py
+      - name: Verify both merged APK manifests prior to private signing
+        run: python3 scripts/verify_manifest.py unsigned/nimivue-arm64-v8a-unsigned.apk unsigned/nimivue-x86_64-unsigned.apk
+      - name: Upload unsigned candidates and validation only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nimivue-1.0.13-2014-UNSIGNED
+          path: |
+            unsigned/*.apk
+            unsigned/VALIDATION.json
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
