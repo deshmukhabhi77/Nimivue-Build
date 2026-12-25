@@ -78,7 +78,7 @@ def identity(apk, abi, version, code):
 
 def package():
     OUT.mkdir(exist_ok=False)
-    evidence = {"version": "1.0.13", "version_code": 2014, "signed": False, "native_entries": [], "packages": []}
+    evidence = {"version": "1.0.14", "version_code": 2015, "signed": False, "native_entries": [], "packages": []}
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
         for abi, (digest, size, machine) in PRIOR.items():
@@ -92,7 +92,7 @@ def package():
             candidates = list((SOURCE / "app/build/outputs/apk/preview").glob(f"app-{abi}-preview*.apk"))
             assert len(candidates) == 1, candidates
             fresh = candidates[0]
-            info = identity(fresh, abi, "1.0.13", 2014)
+            info = identity(fresh, abi, "1.0.14", 2015)
             assert "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" not in info
             manifest = output("aapt", "dump", "xmltree", fresh, "AndroidManifest.xml")
             assert "rikka.shizuku.ShizukuProvider" not in manifest
@@ -124,7 +124,7 @@ def package():
             # Rebuilding the ZIP strips APK v2/v3 blocks; verify no signer is present.
             unsigned = subprocess.run([str(SDK / "apksigner"), "verify", str(apk)], capture_output=True)
             assert unsigned.returncode != 0, "Signed APK must never be uploaded"
-            identity(apk, abi, "1.0.13", 2014)
+            identity(apk, abi, "1.0.14", 2015)
             evidence["packages"].append({"filename": apk.name, "sha256": file_sha(apk), "size": apk.stat().st_size})
     assert len(evidence["native_entries"]) == 46 and len({x["entry"] for x in evidence["native_entries"]}) == 46
     (OUT / "VALIDATION.json").write_text(json.dumps(evidence, indent=2) + "\n")
