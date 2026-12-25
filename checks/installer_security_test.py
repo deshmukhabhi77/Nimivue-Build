@@ -61,6 +61,31 @@ class InstallerSecurityTest(unittest.TestCase):
             self.assertNotIn("installPrivateExtensionFile", (base / f"{cap}ExtensionLoader.kt").read_text())
             self.assertIn("MATCH_SYSTEM_ONLY", (base / f"{cap}ExtensionInstallActivity.kt").read_text())
 
+    def test_extension_downloads_match_version_and_repository_signer(self):
+        for kind in ("anime", "manga"):
+            cap = kind.title()
+            installer = (JAVA / "tachiyomi/extension" / kind / "util" / f"{cap}ExtensionInstaller.kt").read_text()
+            self.assertIn(f"extension: {cap}Extension.Available", installer)
+            self.assertIn("expectedVersion = extension.versionCode", installer)
+            self.assertIn("actualVersion = PackageInfoCompat.getLongVersionCode(archive)", installer)
+            self.assertIn("expectedSigner = trustedFingerprint", installer)
+            self.assertIn("currentSigners = signers.current", installer)
+            self.assertIn("signingHistory = signers.history", installer)
+            self.assertIn("installedExtensionSigner(expectedPackage, flags)", installer)
+            self.assertLess(installer.index("ExtensionInstallSecurityPolicy.matchesArchive("), installer.index("installApk(id, file.getUriCompat(context))"))
+        signer = (JAVA / "tachiyomi/extension/ExtensionArchiveSigners.kt").read_text()
+        self.assertIn("apkContentsSigners", signer)
+        self.assertIn("signingCertificateHistory", signer)
+        policy = (JAVA / "tachiyomi/extension/ExtensionInstallSecurityPolicy.kt").read_text()
+        self.assertIn("actualVersion == expectedVersion", policy)
+        self.assertIn("currentSigners.singleOrNull()", policy)
+        self.assertIn("trustedFingerprint in history", policy)
+
+    def test_anime_store_refresh_does_not_silently_replace_the_signer(self):
+        repo = (ROOT / "data/src/main/java/mihon/data/extension/anime/repository/AnimeExtensionStoreRepositoryImpl.kt").read_text()
+        self.assertIn("oldKey == newKey || (migratedWithoutKey && validNewKey)", repo)
+        self.assertIn("Extension store signing key changed", repo)
+
     def test_backups_never_install_apks_or_grant_new_repo_trust(self):
         base = JAVA / "tachiyomi/data/backup/restore/restorers"
         restore = (base / "ExtensionsRestorer.kt").read_text()
