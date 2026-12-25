@@ -1,0 +1,394 @@
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArchiveSigners.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArchiveSigners.kt
+new file mode 100644
+index 0000000..dc5fe68
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArchiveSigners.kt
+@@ -0,0 +1,37 @@
++package eu.kanade.tachiyomi.extension
++
++import android.content.pm.PackageInfo
++import android.content.pm.PackageManager
++import android.os.Build
++import eu.kanade.tachiyomi.util.lang.Hash
++
++internal data class ExtensionArchiveSigners(
++    val current: List<String>,
++    val history: List<String>,
++)
++
++@Suppress("DEPRECATION")
++internal fun PackageInfo.extensionArchiveSigners(): ExtensionArchiveSigners {
++    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++        val info = signingInfo ?: return ExtensionArchiveSigners(emptyList(), emptyList())
++        val current = info.apkContentsSigners.orEmpty().map { Hash.sha256(it.toByteArray()) }
++        val history = if (info.hasMultipleSigners()) {
++            current
++        } else {
++            info.signingCertificateHistory.orEmpty().map { Hash.sha256(it.toByteArray()) }
++        }
++        ExtensionArchiveSigners(current, history)
++    } else {
++        val current = signatures.orEmpty().map { Hash.sha256(it.toByteArray()) }
++        ExtensionArchiveSigners(current, current)
++    }
++}
++
++@Suppress("DEPRECATION")
++internal fun PackageManager.installedExtensionSigner(packageName: String, flags: Int): String? {
++    return try {
++        getPackageInfo(packageName, flags).extensionArchiveSigners().current.singleOrNull()
++    } catch (_: PackageManager.NameNotFoundException) {
++        null
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicy.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicy.kt
+index 81dd567..0d7e427 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicy.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicy.kt
+@@ -2,21 +2,49 @@ package eu.kanade.tachiyomi.extension
+ 
+ internal object ExtensionInstallSecurityPolicy {
+ 
++    private val fingerprintPattern = Regex("[0-9a-f]{64}")
++
+     fun matchesCallback(activeId: Int?, expectedAction: String, action: String?, reportedId: Int): Boolean {
+         return activeId != null && activeId >= 0 && action == expectedAction && reportedId == activeId
+     }
+ 
++    fun normalizeFingerprint(value: String?): String? {
++        return value?.trim()?.replace(":", "")?.lowercase()?.takeIf(fingerprintPattern::matches)
++    }
++
++    // Legacy migrations have no repository pin. They may update a package whose
++    // signer is already installed, but a new APK cannot establish its own trust.
++    fun expectedFingerprint(repositoryFingerprint: String, installedSigner: String?): String? {
++        normalizeFingerprint(repositoryFingerprint)?.let { return it }
++        val migratedWithoutKey = repositoryFingerprint == "NO_SIGNING_KEY" ||
++            repositoryFingerprint.startsWith("NOFINGERPRINT-")
++        return if (migratedWithoutKey) normalizeFingerprint(installedSigner) else null
++    }
++
+     fun matchesArchive(
+         expectedPackage: String,
+         ownPackage: String,
+         actualPackage: String?,
+         isExpectedExtension: Boolean,
+-        hasSigner: Boolean,
++        expectedVersion: Long,
++        actualVersion: Long,
++        expectedSigner: String?,
++        currentSigners: List<String>,
++        signingHistory: List<String>,
+     ): Boolean {
++        val trustedFingerprint = normalizeFingerprint(expectedSigner) ?: return false
++        // Repository metadata carries one certificate pin; do not accept an
++        // APK with an additional signer. A platform-verified lineage may
++        // legitimately retain the pinned certificate after key rotation.
++        val currentSigner = normalizeFingerprint(currentSigners.singleOrNull()) ?: return false
++        val history = signingHistory.mapNotNull(::normalizeFingerprint)
+         return expectedPackage.isNotBlank() &&
+             actualPackage == expectedPackage &&
+             actualPackage != ownPackage &&
+             isExpectedExtension &&
+-            hasSigner
++            expectedVersion > 0 &&
++            actualVersion == expectedVersion &&
++            currentSigner in history &&
++            trustedFingerprint in history
+     }
+ }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt
+index 719eccb..46f7723 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt
+@@ -9,12 +9,15 @@ import android.os.Build
+ import android.os.Environment
+ import androidx.core.content.ContextCompat
+ import androidx.core.content.getSystemService
++import androidx.core.content.pm.PackageInfoCompat
+ import androidx.core.net.toUri
+ import eu.kanade.domain.base.BasePreferences
+ import eu.kanade.tachiyomi.extension.ExtensionInstallSecurityPolicy
+ import eu.kanade.tachiyomi.extension.InstallStep
+ import eu.kanade.tachiyomi.extension.anime.installer.InstallerAnime
+ import eu.kanade.tachiyomi.extension.anime.model.AnimeExtension
++import eu.kanade.tachiyomi.extension.extensionArchiveSigners
++import eu.kanade.tachiyomi.extension.installedExtensionSigner
+ import eu.kanade.tachiyomi.util.storage.getUriCompat
+ import eu.kanade.tachiyomi.util.system.isPackageInstalled
+ import kotlinx.coroutines.CancellationException
+@@ -30,6 +33,7 @@ import kotlinx.coroutines.flow.onCompletion
+ import kotlinx.coroutines.flow.transformWhile
+ import kotlinx.coroutines.withContext
+ import logcat.LogPriority
++import mihon.domain.extension.anime.repository.AnimeExtensionStoreRepository
+ import tachiyomi.core.common.util.lang.withIOContext
+ import tachiyomi.core.common.util.lang.withUIContext
+ import tachiyomi.core.common.util.system.logcat
+@@ -70,7 +74,7 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+      * @param url The url of the apk.
+      * @param extension The extension to install.
+      */
+-    fun downloadAndInstall(url: String, extension: AnimeExtension): Flow<InstallStep> {
++    fun downloadAndInstall(url: String, extension: AnimeExtension.Available): Flow<InstallStep> {
+         val pkgName = extension.pkgName
+ 
+         val oldDownload = activeDownloads[pkgName]
+@@ -106,7 +110,7 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+                 DownloadManager.STATUS_RUNNING -> InstallStep.Downloading
+                 DownloadManager.STATUS_FAILED -> InstallStep.Error
+                 DownloadManager.STATUS_SUCCESSFUL -> {
+-                    withUIContext { completeDownload(id, pkgName) }
++                    withUIContext { completeDownload(id, extension) }
+                     null
+                 }
+                 else -> null
+@@ -247,7 +251,8 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+      * cache before inspecting package identity and handing them to Android.
+      */
+     @Suppress("DEPRECATION")
+-    private suspend fun completeDownload(id: Long, expectedPackage: String) {
++    private suspend fun completeDownload(id: Long, extension: AnimeExtension.Available) {
++        val expectedPackage = extension.pkgName
+         if (activeDownloads[expectedPackage] != id || id in stagedApks) return
+         val uri = downloadManager.getUriForDownloadedFile(id)
+         if (uri == null) {
+@@ -268,18 +273,30 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+                         PackageManager.GET_SIGNATURES
+                     }
+                 val archive = checkNotNull(context.packageManager.getPackageArchiveInfo(file.absolutePath, flags))
+-                val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+-                    archive.signingInfo?.apkContentsSigners
+-                } else {
+-                    archive.signatures
+-                }
++                val store = checkNotNull(
++                    Injekt.get<AnimeExtensionStoreRepository>().getAll()
++                        .singleOrNull { it.indexUrl == extension.store.indexUrl },
++                )
++                // The selected store must still be configured with the same trust identity.
++                check(store.signingKey == extension.store.signingKey)
++                val repositoryFingerprint = store.signingKey
++                val trustedFingerprint = ExtensionInstallSecurityPolicy.expectedFingerprint(
++                    repositoryFingerprint,
++                    context.packageManager.installedExtensionSigner(expectedPackage, flags),
++                )
++                val signers = archive.extensionArchiveSigners()
++                val isExpectedExtension = archive.reqFeatures.orEmpty().any { it.name == "tachiyomi.animeextension" }
+                 check(
+                     ExtensionInstallSecurityPolicy.matchesArchive(
+-                        expectedPackage,
+-                        context.packageName,
+-                        archive.packageName,
+-                        archive.reqFeatures.orEmpty().any { it.name == "tachiyomi.animeextension" },
+-                        !signatures.isNullOrEmpty(),
++                        expectedPackage = expectedPackage,
++                        ownPackage = context.packageName,
++                        actualPackage = archive.packageName,
++                        isExpectedExtension = isExpectedExtension,
++                        expectedVersion = extension.versionCode,
++                        actualVersion = PackageInfoCompat.getLongVersionCode(archive),
++                        expectedSigner = trustedFingerprint,
++                        currentSigners = signers.current,
++                        signingHistory = signers.history,
+                     ),
+                 )
+             }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
+index 9fd0298..8f53cc9 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
+@@ -9,12 +9,15 @@ import android.os.Build
+ import android.os.Environment
+ import androidx.core.content.ContextCompat
+ import androidx.core.content.getSystemService
++import androidx.core.content.pm.PackageInfoCompat
+ import androidx.core.net.toUri
+ import eu.kanade.domain.base.BasePreferences
+ import eu.kanade.tachiyomi.extension.ExtensionInstallSecurityPolicy
+ import eu.kanade.tachiyomi.extension.InstallStep
+ import eu.kanade.tachiyomi.extension.manga.installer.InstallerManga
+ import eu.kanade.tachiyomi.extension.manga.model.MangaExtension
++import eu.kanade.tachiyomi.extension.extensionArchiveSigners
++import eu.kanade.tachiyomi.extension.installedExtensionSigner
+ import eu.kanade.tachiyomi.util.storage.getUriCompat
+ import eu.kanade.tachiyomi.util.system.isPackageInstalled
+ import kotlinx.coroutines.CancellationException
+@@ -30,6 +33,7 @@ import kotlinx.coroutines.flow.onCompletion
+ import kotlinx.coroutines.flow.transformWhile
+ import kotlinx.coroutines.withContext
+ import logcat.LogPriority
++import mihon.domain.extensionrepo.manga.repository.MangaExtensionRepoRepository
+ import tachiyomi.core.common.util.lang.withIOContext
+ import tachiyomi.core.common.util.lang.withUIContext
+ import tachiyomi.core.common.util.system.logcat
+@@ -70,7 +74,7 @@ internal class MangaExtensionInstaller(private val context: Context) {
+      * @param url The url of the apk.
+      * @param extension The extension to install.
+      */
+-    fun downloadAndInstall(url: String, extension: MangaExtension): Flow<InstallStep> {
++    fun downloadAndInstall(url: String, extension: MangaExtension.Available): Flow<InstallStep> {
+         val pkgName = extension.pkgName
+ 
+         val oldDownload = activeDownloads[pkgName]
+@@ -106,7 +110,7 @@ internal class MangaExtensionInstaller(private val context: Context) {
+                 DownloadManager.STATUS_RUNNING -> InstallStep.Downloading
+                 DownloadManager.STATUS_FAILED -> InstallStep.Error
+                 DownloadManager.STATUS_SUCCESSFUL -> {
+-                    withUIContext { completeDownload(id, pkgName) }
++                    withUIContext { completeDownload(id, extension) }
+                     null
+                 }
+                 else -> null
+@@ -247,7 +251,8 @@ internal class MangaExtensionInstaller(private val context: Context) {
+      * cache before inspecting package identity and handing them to Android.
+      */
+     @Suppress("DEPRECATION")
+-    private suspend fun completeDownload(id: Long, expectedPackage: String) {
++    private suspend fun completeDownload(id: Long, extension: MangaExtension.Available) {
++        val expectedPackage = extension.pkgName
+         if (activeDownloads[expectedPackage] != id || id in stagedApks) return
+         val uri = downloadManager.getUriForDownloadedFile(id)
+         if (uri == null) {
+@@ -268,18 +273,27 @@ internal class MangaExtensionInstaller(private val context: Context) {
+                         PackageManager.GET_SIGNATURES
+                     }
+                 val archive = checkNotNull(context.packageManager.getPackageArchiveInfo(file.absolutePath, flags))
+-                val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+-                    archive.signingInfo?.apkContentsSigners
+-                } else {
+-                    archive.signatures
+-                }
++                val repo = checkNotNull(
++                    Injekt.get<MangaExtensionRepoRepository>().getRepo(extension.repoUrl),
++                )
++                val repositoryFingerprint = repo.signingKeyFingerprint
++                val trustedFingerprint = ExtensionInstallSecurityPolicy.expectedFingerprint(
++                    repositoryFingerprint,
++                    context.packageManager.installedExtensionSigner(expectedPackage, flags),
++                )
++                val signers = archive.extensionArchiveSigners()
++                val isExpectedExtension = archive.reqFeatures.orEmpty().any { it.name == "tachiyomi.extension" }
+                 check(
+                     ExtensionInstallSecurityPolicy.matchesArchive(
+-                        expectedPackage,
+-                        context.packageName,
+-                        archive.packageName,
+-                        archive.reqFeatures.orEmpty().any { it.name == "tachiyomi.extension" },
+-                        !signatures.isNullOrEmpty(),
++                        expectedPackage = expectedPackage,
++                        ownPackage = context.packageName,
++                        actualPackage = archive.packageName,
++                        isExpectedExtension = isExpectedExtension,
++                        expectedVersion = extension.versionCode,
++                        actualVersion = PackageInfoCompat.getLongVersionCode(archive),
++                        expectedSigner = trustedFingerprint,
++                        currentSigners = signers.current,
++                        signingHistory = signers.history,
+                     ),
+                 )
+             }
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicyTest.kt b/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicyTest.kt
+index e33af29..e317763 100644
+--- a/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicyTest.kt
++++ b/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicyTest.kt
+@@ -1,6 +1,8 @@
+ package eu.kanade.tachiyomi.extension
+ 
++import org.junit.jupiter.api.Assertions.assertEquals
+ import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertNull
+ import org.junit.jupiter.api.Assertions.assertTrue
+ import org.junit.jupiter.api.Test
+ 
+@@ -18,14 +20,60 @@ class ExtensionInstallSecurityPolicyTest {
+     }
+ 
+     @Test
+-    fun archiveMustBeSignedAndMatchTheRequestedExtension() {
++    fun archiveMustMatchTheRequestedPackageVersionAndTrustedSigner() {
+         val own = "com.dhiyugata.nimivue.beta"
+         val expected = "example.extension"
+-        assertTrue(ExtensionInstallSecurityPolicy.matchesArchive(expected, own, expected, true, true))
+-        assertFalse(ExtensionInstallSecurityPolicy.matchesArchive(expected, own, "different.package", true, true))
+-        assertFalse(ExtensionInstallSecurityPolicy.matchesArchive(expected, own, expected, false, true))
+-        assertFalse(ExtensionInstallSecurityPolicy.matchesArchive(expected, own, expected, true, false))
+-        assertFalse(ExtensionInstallSecurityPolicy.matchesArchive(own, own, own, true, true))
+-        assertFalse(ExtensionInstallSecurityPolicy.matchesArchive(expected, own, null, true, true))
++        val trusted = "a".repeat(64)
++        val unknown = "b".repeat(64)
++
++        fun matches(
++            actualPackage: String? = expected,
++            expectedPackage: String = expected,
++            isExtension: Boolean = true,
++            version: Long = 42,
++            pin: String? = trusted,
++            current: List<String> = listOf(trusted),
++            history: List<String> = current,
++        ): Boolean {
++            return ExtensionInstallSecurityPolicy.matchesArchive(
++                expectedPackage = expectedPackage,
++                ownPackage = own,
++                actualPackage = actualPackage,
++                isExpectedExtension = isExtension,
++                expectedVersion = 42,
++                actualVersion = version,
++                expectedSigner = pin,
++                currentSigners = current,
++                signingHistory = history,
++            )
++        }
++
++        assertTrue(matches())
++        assertFalse(matches(actualPackage = "different.package"))
++        assertFalse(matches(actualPackage = null))
++        assertFalse(matches(actualPackage = own, expectedPackage = own))
++        assertFalse(matches(isExtension = false))
++        assertFalse(matches(version = 41))
++        assertFalse(matches(version = 43))
++        assertFalse(matches(pin = null))
++        assertFalse(matches(pin = "invalid"))
++        assertFalse(matches(current = emptyList()))
++        assertFalse(matches(current = listOf(unknown)))
++        assertFalse(matches(current = listOf(trusted, unknown)))
++        assertFalse(matches(current = listOf(unknown), history = listOf(trusted)))
++        assertTrue(matches(current = listOf(unknown), history = listOf(trusted, unknown)))
++    }
++
++    @Test
++    fun legacyRepositoriesCannotTrustAnArbitraryNewSigner() {
++        val trusted = "ab".repeat(32)
++        val installed = "cd".repeat(32)
++        assertEquals(trusted, ExtensionInstallSecurityPolicy.expectedFingerprint(trusted.uppercase(), installed))
++        assertEquals(installed, ExtensionInstallSecurityPolicy.expectedFingerprint("NO_SIGNING_KEY", installed))
++        assertEquals(installed, ExtensionInstallSecurityPolicy.expectedFingerprint("NOFINGERPRINT-1", installed))
++        assertNull(ExtensionInstallSecurityPolicy.expectedFingerprint("NO_SIGNING_KEY", null))
++        assertNull(ExtensionInstallSecurityPolicy.expectedFingerprint("NOFINGERPRINT-1", null))
++        assertNull(ExtensionInstallSecurityPolicy.expectedFingerprint("invalid", installed))
++        assertEquals(trusted, ExtensionInstallSecurityPolicy.normalizeFingerprint(trusted.chunked(2).joinToString(":")))
+     }
+ }
+diff --git a/data/src/main/java/mihon/data/extension/anime/repository/AnimeExtensionStoreRepositoryImpl.kt b/data/src/main/java/mihon/data/extension/anime/repository/AnimeExtensionStoreRepositoryImpl.kt
+index 9a7b475..83ce589 100644
+--- a/data/src/main/java/mihon/data/extension/anime/repository/AnimeExtensionStoreRepositoryImpl.kt
++++ b/data/src/main/java/mihon/data/extension/anime/repository/AnimeExtensionStoreRepositoryImpl.kt
+@@ -39,7 +39,17 @@ class AnimeExtensionStoreRepositoryImpl(
+         try {
+             handler.awaitList { extension_storeQueries.getAll() }.forEach { store ->
+                 service.fetch(store.index_url)
+-                    .mapCatching { upsert(it) }
++                    .mapCatching { updated ->
++                        check(updated.indexUrl == store.index_url) { "Extension store identity changed" }
++                        val oldKey = store.signing_key
++                        val newKey = updated.signingKey
++                        val validNewKey = newKey.matches(Regex("[0-9a-fA-F]{64}"))
++                        val migratedWithoutKey = oldKey == "NO_SIGNING_KEY" || oldKey.startsWith("NOFINGERPRINT-")
++                        check(oldKey == newKey || (migratedWithoutKey && validNewKey)) {
++                            "Extension store signing key changed; review the repository before re-adding it"
++                        }
++                        upsert(updated)
++                    }
+                     .onFailure {
+                         logcat(LogPriority.ERROR, it) {
+                             "Failed to refresh extension store '${store.name} (${store.index_url})'"
