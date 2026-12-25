@@ -1,0 +1,124 @@
+name: Nimivue Build 2011 exact historical reference (unsigned audit)
+on:
+  push:
+    branches: [reference-rebuild-2011]
+    paths:
+      - '.github/workflows/reference-rebuild-2011.yml'
+      - 'scripts/**'
+      - 'overlay/**'
+      - 'checks/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: reference-rebuild-2011
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == 'deshmukhabhi77/Nimivue-Build' && github.ref == 'refs/heads/reference-rebuild-2011'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reconstruct and verify public source
+        run: python3 scripts/prepare_source.py
+      - uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Cache public Gradle dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: public-gradle-8.13-v1-${{ runner.os }}-${{ hashFiles('source/gradle/libs.versions.toml', 'source/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Ensure SDK dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GitHub's standard Ubuntu image already supplies the Android SDK.
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" --version
+          missing=()
+          [[ -s "$ANDROID_HOME/platforms/android-36/android.jar" ]] || missing+=("platforms;android-36")
+          [[ -x "$ANDROID_HOME/build-tools/35.0.1/aapt2" ]] || missing+=("build-tools;35.0.1")
+          [[ -s "$ANDROID_HOME/ndk/27.1.12297006/source.properties" ]] || missing+=("ndk;27.1.12297006")
+          if (( ${#missing[@]} )); then "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "${missing[@]}"; fi
+      - name: Format, test and build optimized preview
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew spotlessCheck :app:testReleaseUnitTest :app:assemblePreview -Plab-optimized -Pnimivue-continuity-rc -Pnimivue-version=1.0.10 -Pnimivue-version-code=2011 --console=plain --stacktrace
+      - name: Confirm engine tests ran
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          cases = [case for p in Path("source/app/build/test-results/testReleaseUnitTest").rglob("TEST-*.xml")
+                   for case in ET.parse(p).iter("testcase") if case.get("classname", "").endswith(".NimiEngineTest")]
+          assert len({c.get("name") for c in cases}) >= 5 and all(not list(c.iterfind("failure")) and
+              c.find("error") is None and c.find("skipped") is None for c in cases)
+          print("Nimi Engine tests passed:", len(cases))
+          PY
+      - name: Verify native payload and export unsigned candidates
+        run: python3 scripts/package_unsigned.py
+      - name: Compare reconstructed packages with exact historical signed releases (no installation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, tempfile, zipfile
+          from pathlib import Path
+          base = "https://github.com/deshmukhabhi77/Nimivue/releases/download/nimivue-beta-2011/"
+          signed = {
+              "arm64-v8a": (97292801, "374611d3f3302b98a7ff387c321fa8f6ff62ec0e8c03b81b8b91af052b61411a"),
+              "x86_64": (108032444, "311cd4b1bfa6ac8fe3c4b354ea1fb0c529db988f9cbd5c822e3d87aeea2a6b00"),
+          }
+          cert = "9920ebb17fcad8b086b7f1d482c67d8878de7db69aacc4adfa37f2b76b45b33c"
+          def sha(path):
+              with path.open("rb") as file:
+                  return hashlib.file_digest(file, "sha256").hexdigest()
+          def sig(name):
+              up = name.upper()
+              return up == "META-INF/MANIFEST.MF" or bool(re.fullmatch(r"META-INF/(?:[^/]+\.(?:SF|RSA|DSA|EC)|SIG-[^/]+)", up))
+          def entries(path):
+              result = {}
+              with zipfile.ZipFile(path) as z:
+                  assert len(z.namelist()) == len(set(z.namelist()))
+                  for n in z.namelist():
+                      if not sig(n):
+                          with z.open(n) as f:
+                              result[n] = hashlib.file_digest(f, "sha256").hexdigest()
+              return result
+          report = {"version": "1.0.10", "build": 2011, "reference_only": True, "signed_new_apks": False, "ota_published": False, "comparisons": []}
+          with tempfile.TemporaryDirectory() as temp:
+              for abi, (size, digest) in signed.items():
+                  old = Path(temp) / f"nimivue-{abi}-beta.apk"
+                  subprocess.run(["curl","--fail","--location","--retry","3","--silent","--show-error","-o",str(old),base+old.name],check=True)
+                  assert old.stat().st_size == size and sha(old) == digest
+                  signer = subprocess.check_output([str(Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.1/apksigner"),"verify","--print-certs",str(old)],text=True)
+                  assert re.findall(r"(?m)^Signer #\d+ certificate SHA-256 digest: (\w+)$", signer) == [cert]
+                  new = Path("unsigned") / f"nimivue-{abi}-unsigned.apk"
+                  a,b = entries(old),entries(new)
+                  native_a = {n:v for n,v in a.items() if n.startswith("lib/") and n.endswith(".so")}
+                  native_b = {n:v for n,v in b.items() if n.startswith("lib/") and n.endswith(".so")}
+                  assert native_a == native_b
+                  changed = sorted(n for n in set(a)|set(b) if a.get(n)!=b.get(n))
+                  item = {"abi":abi,"historical_signed_sha256":digest,"reconstructed_unsigned_sha256":sha(new),"same_non_signature_payload":a==b,"changed_entries_count":len(changed),"native_entries_identical":len(native_a),"manifest_identical":a.get("AndroidManifest.xml")==b.get("AndroidManifest.xml"),"dex_entries_equal":sum(1 for n in a if re.fullmatch(r"classes(?:\d+)?\.dex",n) and a[n]==b.get(n))}
+                  print("REFERENCE_COMPARISON",json.dumps(item,sort_keys=True))
+                  report["comparisons"].append(item)
+          Path("REFERENCE-2011-VALIDATION.json").write_text(json.dumps(report,indent=2)+"\n")
+          PY
+      - name: Upload comparison evidence only (no APK distribution)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reference-2011-reproducibility-evidence
+          path: REFERENCE-2011-VALIDATION.json
+          if-no-files-found: error
+          retention-days: 3
