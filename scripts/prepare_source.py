@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reconstruct 2013 application from the published, pinned 2012 source and reviewed source-only patch."""
+"""Reconstruct 2014 application from the pinned 2012 source and reviewed 2013 and 2014 overlays."""
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -23,14 +23,14 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def apply_overlay(source):
-    manifest = json.loads((ROOT / "overlay/installer-security-2013-manifest.json").read_text())
-    patch = ROOT / "overlay/installer-security-2013.patch"
-    assert len(manifest) == 24
+def apply_overlay(source, stem, expected_paths, allowed_prefixes):
+    manifest = json.loads((ROOT / f"overlay/{stem}-manifest.json").read_text())
+    patch = ROOT / f"overlay/{stem}.patch"
+    assert len(manifest) == expected_paths
     for filename, row in manifest.items():
         rel = PurePosixPath(filename)
         assert not rel.is_absolute() and ".." not in rel.parts
-        assert filename.startswith("app/src/") and not SENSITIVE.search(filename), filename
+        assert filename.startswith(allowed_prefixes) and not SENSITIVE.search(filename), filename
         target = source / filename
         assert target.resolve().is_relative_to(source.resolve()) and not target.is_symlink()
         if row["before"] is None:
@@ -46,7 +46,7 @@ def apply_overlay(source):
         target = source / filename
         assert row["after"] is not None and target.is_file() and not target.is_symlink()
         assert digest(target) == row["after"], filename
-    print("PASS: 24 exact source changes verified before and after")
+    print(f"PASS: {expected_paths} exact {stem} source changes verified before and after")
 
 
 def prepare():
@@ -69,14 +69,21 @@ def prepare():
             t.extractall(tmp, filter="data")
         shutil.move(str(tmp / "nimivue-1.0.11"), SOURCE)
     subprocess.run(["git", "init", "-q"], cwd=SOURCE, check=True)
-    apply_overlay(SOURCE)
+    apply_overlay(SOURCE, "installer-security-2013", 24, ("app/src/",))
+    apply_overlay(
+        SOURCE, "installer-integrity-2014", 6, (
+            "app/src/main/java/eu/kanade/tachiyomi/extension/",
+            "app/src/test/java/eu/kanade/tachiyomi/extension/",
+            "data/src/main/java/mihon/data/extension/anime/repository/",
+        ),
+    )
     (SOURCE / "scripts").mkdir(exist_ok=True)
     shutil.copyfile(ROOT / "checks/installer_security_test.py", SOURCE / "scripts/installer_security_test.py")
     subprocess.run(["python3", "scripts/installer_security_test.py", "-v"], cwd=SOURCE, check=True)
     subprocess.run(["python3", str(ROOT / "checks/branding_test.py"), str(SOURCE), "-v"], check=True)
     subprocess.run(["git", "add", "-A"], cwd=SOURCE, check=True)
-    subprocess.run(["git", "-c", "user.name=Nimivue Public Build", "-c", "user.email=build@localhost", "commit", "-qm", "Verified 2013 source and installer security overlay"], cwd=SOURCE, check=True)
-    print("PASS: checksum-pinned 2012 application, reviewed 2013 overlay, static checks; no private history.")
+    subprocess.run(["git", "-c", "user.name=Nimivue Public Build", "-c", "user.email=build@localhost", "commit", "-qm", "Verified 2014 source and installer security overlays"], cwd=SOURCE, check=True)
+    print("PASS: checksum-pinned 2012 application, reviewed 2013 and 2014 overlays, static checks; no private history.")
 
 
 if __name__ == "__main__":
