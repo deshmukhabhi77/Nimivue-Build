@@ -29,8 +29,8 @@ INSTALL_COMPONENTS.add("eu.kanade.tachiyomi.data.updater.NimivueBetaUpdateReceiv
 
 def validate(root):
     assert root.tag == "manifest" and root.get("package") == PACKAGE
-    assert root.get(ANDROID + "versionCode") == "2013"
-    assert root.get(ANDROID + "versionName") == "1.0.12"
+    assert root.get(ANDROID + "versionCode") == "2014"
+    assert root.get(ANDROID + "versionName") == "1.0.13"
     permissions = {
         element.get(ANDROID + "name")
         for element in root if element.tag.startswith("uses-permission")
