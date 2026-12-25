@@ -1,0 +1,909 @@
+diff --git a/NOTICE b/NOTICE
+index 5f3300e..0d5bf61 100644
+--- a/NOTICE
++++ b/NOTICE
+@@ -20,9 +20,9 @@ libraries list and docs/THIRD_PARTY_REVIEW.md for the native dependency audit.
+ Do not interpret this notice as a claim that the entire binary is solely
+ Apache-licensed or that the native dependency audit is complete.
+ 
+-Corresponding source for Nimivue 1.0.10 (2011):
+-https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2011
+-See the corresponding-source archive and its build and installation instructions.
++Corresponding source for Nimivue 1.0.11 (2012) candidate:
++https://github.com/deshmukhabhi77/Nimivue-Build
++See the verified build recipe; provide corresponding source with distribution.
+ The GPL-covered combined distribution is under GPL version 3; original component
+ licenses, copyright notices, and applicable recipient rights are retained.
+ For the full third-party notices and exact component license files, see the source archive.
+diff --git a/app/src/main/assets/licenses/NOTICE.txt b/app/src/main/assets/licenses/NOTICE.txt
+index 5f3300e..0d5bf61 100644
+--- a/app/src/main/assets/licenses/NOTICE.txt
++++ b/app/src/main/assets/licenses/NOTICE.txt
+@@ -20,9 +20,9 @@ libraries list and docs/THIRD_PARTY_REVIEW.md for the native dependency audit.
+ Do not interpret this notice as a claim that the entire binary is solely
+ Apache-licensed or that the native dependency audit is complete.
+ 
+-Corresponding source for Nimivue 1.0.10 (2011):
+-https://github.com/deshmukhabhi77/Nimivue/releases/tag/nimivue-beta-2011
+-See the corresponding-source archive and its build and installation instructions.
++Corresponding source for Nimivue 1.0.11 (2012) candidate:
++https://github.com/deshmukhabhi77/Nimivue-Build
++See the verified build recipe; provide corresponding source with distribution.
+ The GPL-covered combined distribution is under GPL version 3; original component
+ licenses, copyright notices, and applicable recipient rights are retained.
+ For the full third-party notices and exact component license files, see the source archive.
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/NimiEngineCard.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/NimiEngineCard.kt
+deleted file mode 100644
+index ca201bf..0000000
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/NimiEngineCard.kt
++++ /dev/null
+@@ -1,184 +0,0 @@
+-package eu.kanade.presentation.more.settings.screen
+-
+-import androidx.compose.foundation.BorderStroke
+-import androidx.compose.foundation.background
+-import androidx.compose.foundation.clickable
+-import androidx.compose.foundation.layout.Arrangement
+-import androidx.compose.foundation.layout.Box
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.foundation.layout.size
+-import androidx.compose.foundation.rememberScrollState
+-import androidx.compose.foundation.selection.selectable
+-import androidx.compose.foundation.selection.selectableGroup
+-import androidx.compose.foundation.shape.RoundedCornerShape
+-import androidx.compose.foundation.verticalScroll
+-import androidx.compose.material.icons.Icons
+-import androidx.compose.material.icons.outlined.Speed
+-import androidx.compose.material3.AlertDialog
+-import androidx.compose.material3.Icon
+-import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.RadioButton
+-import androidx.compose.material3.Surface
+-import androidx.compose.material3.Text
+-import androidx.compose.material3.TextButton
+-import androidx.compose.runtime.Composable
+-import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableStateOf
+-import androidx.compose.runtime.saveable.rememberSaveable
+-import androidx.compose.runtime.setValue
+-import androidx.compose.ui.Alignment
+-import androidx.compose.ui.Modifier
+-import androidx.compose.ui.draw.clip
+-import androidx.compose.ui.platform.LocalContext
+-import androidx.compose.ui.res.stringResource
+-import androidx.compose.ui.semantics.Role
+-import androidx.compose.ui.text.font.FontWeight
+-import androidx.compose.ui.unit.dp
+-import eu.kanade.presentation.nimivue.rememberNimivuePalette
+-import eu.kanade.tachiyomi.R
+-import eu.kanade.tachiyomi.data.engine.EngineMode
+-import eu.kanade.tachiyomi.data.engine.NimiEngine
+-import eu.kanade.tachiyomi.util.system.DeviceUtil
+-
+-private val EngineMode.label: Int
+-    get() = when (this) {
+-        EngineMode.ECO -> R.string.nimi_engine_eco
+-        EngineMode.BALANCED -> R.string.nimi_engine_balanced
+-        EngineMode.TURBO -> R.string.nimi_engine_turbo
+-    }
+-
+-private val EngineMode.description: Int
+-    get() = when (this) {
+-        EngineMode.ECO -> R.string.nimi_engine_eco_info
+-        EngineMode.BALANCED -> R.string.nimi_engine_balanced_info
+-        EngineMode.TURBO -> R.string.nimi_engine_turbo_info
+-    }
+-
+-@Composable
+-internal fun NimiEngineCard() {
+-    val context = LocalContext.current
+-    val palette = rememberNimivuePalette()
+-    var saved by rememberSaveable { mutableStateOf(NimiEngine.mode(context)) }
+-    var pending by rememberSaveable { mutableStateOf<EngineMode?>(null) }
+-    val shape = RoundedCornerShape(18.dp)
+-    Surface(
+-        modifier = Modifier
+-            .fillMaxWidth()
+-            .padding(horizontal = 16.dp)
+-            .clip(shape)
+-            .clickable(role = Role.Button) { pending = saved },
+-        color = palette.dock,
+-        shape = shape,
+-        border = BorderStroke(1.dp, palette.edge),
+-    ) {
+-        Row(
+-            modifier = Modifier.padding(14.dp),
+-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+-            verticalAlignment = Alignment.CenterVertically,
+-        ) {
+-            Box(
+-                modifier = Modifier
+-                    .size(40.dp)
+-                    .background(palette.orb, RoundedCornerShape(13.dp)),
+-                contentAlignment = Alignment.Center,
+-            ) {
+-                Icon(Icons.Outlined.Speed, contentDescription = null, tint = palette.onOrb)
+-            }
+-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+-                Text(
+-                    text = stringResource(R.string.nimi_engine_title),
+-                    color = palette.activeLabel,
+-                    style = MaterialTheme.typography.titleMedium,
+-                    fontWeight = FontWeight.SemiBold,
+-                )
+-                Text(
+-                    text = stringResource(R.string.nimi_engine_summary, stringResource(saved.label)),
+-                    color = palette.inactive,
+-                    style = MaterialTheme.typography.bodySmall,
+-                )
+-            }
+-        }
+-    }
+-
+-    val choice = pending ?: return
+-    AlertDialog(
+-        onDismissRequest = { pending = null },
+-        title = { Text(stringResource(R.string.nimi_engine_title)) },
+-        text = { EngineOptions(choice) { pending = it } },
+-        confirmButton = {
+-            TextButton(
+-                onClick = {
+-                    NimiEngine.save(context, choice)
+-                    saved = choice
+-                    pending = null
+-                },
+-            ) {
+-                Text(stringResource(R.string.nimi_engine_apply))
+-            }
+-        },
+-        dismissButton = {
+-            TextButton(onClick = { pending = null }) {
+-                Text(stringResource(android.R.string.cancel))
+-            }
+-        },
+-    )
+-}
+-
+-@Composable
+-private fun EngineOptions(choice: EngineMode, onSelect: (EngineMode) -> Unit) {
+-    val context = LocalContext.current
+-    val palette = rememberNimivuePalette()
+-    val lowRam = DeviceUtil.isLowRamDevice(context)
+-    val saver = NimiEngine.batterySaver(context)
+-    val limits = NimiEngine.limits(choice, lowRam, saver)
+-    Column(
+-        modifier = Modifier.verticalScroll(rememberScrollState()).selectableGroup(),
+-        verticalArrangement = Arrangement.spacedBy(10.dp),
+-    ) {
+-        EngineMode.entries.forEach { mode ->
+-            val selected = choice == mode
+-            val shape = RoundedCornerShape(16.dp)
+-            Surface(
+-                modifier = Modifier
+-                    .fillMaxWidth()
+-                    .clip(shape)
+-                    .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(mode) }),
+-                shape = shape,
+-                border = BorderStroke(1.dp, if (selected) palette.orb else palette.edge),
+-                color = if (selected) palette.dock else MaterialTheme.colorScheme.surfaceContainerLow,
+-            ) {
+-                Row(
+-                    modifier = Modifier.padding(12.dp),
+-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+-                    verticalAlignment = Alignment.CenterVertically,
+-                ) {
+-                    RadioButton(selected = selected, onClick = null)
+-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+-                        Text(
+-                            text = stringResource(mode.label),
+-                            style = MaterialTheme.typography.titleSmall,
+-                            color = if (selected) palette.activeLabel else MaterialTheme.colorScheme.onSurface,
+-                        )
+-                        Text(
+-                            text = stringResource(mode.description),
+-                            style = MaterialTheme.typography.bodySmall,
+-                            color = if (selected) palette.inactive else MaterialTheme.colorScheme.onSurfaceVariant,
+-                        )
+-                    }
+-                }
+-            }
+-        }
+-        if (lowRam || saver) {
+-            val message = if (lowRam) R.string.nimi_engine_low_ram else R.string.nimi_engine_saver
+-            Text(stringResource(message), style = MaterialTheme.typography.labelLarge)
+-        }
+-        Text(
+-            text = stringResource(R.string.nimi_engine_limits, limits.searchSlots, limits.cachePercent),
+-            style = MaterialTheme.typography.labelLarge,
+-        )
+-        Text(stringResource(R.string.nimi_engine_hint), style = MaterialTheme.typography.bodySmall)
+-    }
+-}
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt
+index 52b9a14..78e020f 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt
+@@ -146,7 +146,6 @@ object SettingsMainScreen : Screen() {
+                         item(key = "nimivue-version") {
+                             VersionCard { navigator.navigate(NimivueUpdatesScreen(), false) }
+                         }
+-                        item(key = "nimivue-engine") { NimiEngineCard() }
+                         itemsIndexed(items.chunked(columns), key = { index, _ -> index }) { rowIndex, row ->
+                             Row(
+                                 modifier = Modifier
+@@ -228,7 +227,6 @@ object SettingsMainScreen : Screen() {
+                             )
+                         }
+                     }
+-                    item(key = "nimivue-engine") { NimiEngineCard() }
+                 }
+             },
+         )
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/App.kt b/app/src/main/java/eu/kanade/tachiyomi/App.kt
+index c952dad..c0a260c 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/App.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/App.kt
+@@ -40,7 +40,6 @@ import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher
+ import eu.kanade.tachiyomi.data.coil.MangaCoverKeyer
+ import eu.kanade.tachiyomi.data.coil.MangaKeyer
+ import eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder
+-import eu.kanade.tachiyomi.data.engine.NimiEngine
+ import eu.kanade.tachiyomi.data.notification.Notifications
+ import eu.kanade.tachiyomi.di.AppModule
+ import eu.kanade.tachiyomi.di.PreferenceModule
+@@ -82,6 +81,14 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
+ 
+     private val disableIncognitoReceiver = DisableIncognitoReceiver()
+ 
++    @Volatile
++    private var coverMemoryCache: MemoryCache? = null
++
++    fun releaseCoverMemoryForPlayer() {
++        // Clear only cached images; do not create a loader or touch disk/user data.
++        coverMemoryCache?.clear()
++    }
++
+     @SuppressLint("LaunchActivityFromNotification")
+     override fun onCreate() {
+         super<Application>.onCreate()
+@@ -205,20 +212,18 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
+             }
+ 
+             val lowRamDevice = DeviceUtil.isLowRamDevice(this@App)
+-            val limits = NimiEngine.limits(NimiEngine.mode(context), lowRamDevice, NimiEngine.batterySaver(context))
+-            memoryCache {
+-                MemoryCache.Builder()
+-                    .maxSizePercent(context, limits.cachePercent / 100.0)
+-                    .build()
+-            }
+-            crossfade((limits.fadeMillis * this@App.animatorDurationScale).toInt())
++            val crossfadeDuration = if (lowRamDevice) 90 else 150
++            crossfade((crossfadeDuration * this@App.animatorDurationScale).toInt())
+             allowRgb565(lowRamDevice)
+             if (networkPreferences.verboseLogging().get()) logger(DebugLogger())
+ 
+-            fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(limits.fetchWorkers))
+-            decoderCoroutineContext(Dispatchers.IO.limitedParallelism(limits.decodeWorkers))
++            // Limit simultaneous fetches and decodes further on low-RAM devices.
++            // Keep the original concurrency on other devices.
++            fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(if (lowRamDevice) 4 else 8))
++            decoderCoroutineContext(Dispatchers.IO.limitedParallelism(if (lowRamDevice) 2 else 3))
+         }
+             .build()
++            .also { coverMemoryCache = it.memoryCache }
+     }
+ 
+     override fun onStart(owner: LifecycleOwner) {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/engine/NimiEngine.kt b/app/src/main/java/eu/kanade/tachiyomi/data/engine/NimiEngine.kt
+deleted file mode 100644
+index d904e36..0000000
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/engine/NimiEngine.kt
++++ /dev/null
+@@ -1,47 +0,0 @@
+-package eu.kanade.tachiyomi.data.engine
+-
+-import android.content.Context
+-import android.os.PowerManager
+-import eu.kanade.tachiyomi.util.system.DeviceUtil
+-
+-internal enum class EngineMode {
+-    ECO,
+-    BALANCED,
+-    TURBO,
+-}
+-
+-internal data class EngineLimits(
+-    val cachePercent: Int,
+-    val fetchWorkers: Int,
+-    val decodeWorkers: Int,
+-    val searchSlots: Int,
+-    val fadeMillis: Int,
+-)
+-
+-internal object NimiEngine {
+-    private const val FILE = "nimivue_engine"
+-    private const val KEY = "performance_mode"
+-
+-    fun parse(name: String?): EngineMode = EngineMode.entries.find { it.name == name } ?: EngineMode.BALANCED
+-
+-    fun mode(context: Context): EngineMode = parse(context.getSharedPreferences(FILE, 0).getString(KEY, null))
+-
+-    fun save(context: Context, mode: EngineMode) {
+-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, mode.name).apply()
+-    }
+-
+-    fun batterySaver(context: Context): Boolean =
+-        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+-
+-    fun current(context: Context): EngineLimits =
+-        limits(mode(context), DeviceUtil.isLowRamDevice(context), batterySaver(context))
+-
+-    fun limits(mode: EngineMode, lowRam: Boolean, powerSave: Boolean): EngineLimits {
+-        return when {
+-            lowRam -> EngineLimits(8, 3, 1, 2, 0)
+-            powerSave || mode == EngineMode.ECO -> EngineLimits(10, 4, 2, 2, 0)
+-            mode == EngineMode.TURBO -> EngineLimits(25, 10, 4, 6, 80)
+-            else -> EngineLimits(20, 8, 3, 4, 150)
+-        }
+-    }
+-}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt
+index ae605d7..074c8df 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt
+@@ -2,7 +2,6 @@
+ 
+ package eu.kanade.tachiyomi.ui.browse.anime.source.globalsearch
+ 
+-import android.app.Application
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.Immutable
+ import androidx.compose.runtime.produceState
+@@ -11,7 +10,6 @@ import cafe.adriel.voyager.core.model.screenModelScope
+ import eu.kanade.domain.entries.anime.model.toDomainAnime
+ import eu.kanade.domain.source.service.SourcePreferences
+ import eu.kanade.tachiyomi.animesource.AnimeSource
+-import eu.kanade.tachiyomi.data.engine.NimiEngine
+ import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
+ import kotlinx.collections.immutable.PersistentMap
+ import kotlinx.collections.immutable.mutate
+@@ -26,8 +24,7 @@ import kotlinx.coroutines.flow.filterNotNull
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.sync.Semaphore
+-import kotlinx.coroutines.sync.withPermit
++import kotlinx.coroutines.withContext
+ import tachiyomi.core.common.preference.toggle
+ import tachiyomi.domain.entries.anime.interactor.GetAnime
+ import tachiyomi.domain.entries.anime.interactor.NetworkToLocalAnime
+@@ -46,6 +43,7 @@ abstract class AnimeSearchScreenModel(
+     private val preferences: SourcePreferences = Injekt.get(),
+ ) : StateScreenModel<AnimeSearchScreenModel.State>(initialState) {
+ 
++    private val coroutineDispatcher = Dispatchers.IO.limitedParallelism(5)
+     private var searchJob: Job? = null
+ 
+     private val enabledLanguages = sourcePreferences.enabledLanguages().get()
+@@ -153,14 +151,13 @@ abstract class AnimeSearchScreenModel(
+         }
+ 
+         searchJob = screenModelScope.launch(Dispatchers.IO) {
+-            val permits = Semaphore(NimiEngine.current(Injekt.get<Application>()).searchSlots)
+             sources.map { source ->
+                 async {
+                     if (state.value.items[source] !is AnimeSearchItemResult.Loading) {
+                         return@async
+                     }
+                     try {
+-                        val page = permits.withPermit {
++                        val page = withContext(coroutineDispatcher) {
+                             source.getSearchAnime(1, query, source.getFilterList())
+                         }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt
+index 387cb79..4bb5036 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt
+@@ -2,7 +2,6 @@
+ 
+ package eu.kanade.tachiyomi.ui.browse.manga.source.globalsearch
+ 
+-import android.app.Application
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.Immutable
+ import androidx.compose.runtime.produceState
+@@ -10,7 +9,6 @@ import cafe.adriel.voyager.core.model.StateScreenModel
+ import cafe.adriel.voyager.core.model.screenModelScope
+ import eu.kanade.domain.entries.manga.model.toDomainManga
+ import eu.kanade.domain.source.service.SourcePreferences
+-import eu.kanade.tachiyomi.data.engine.NimiEngine
+ import eu.kanade.tachiyomi.extension.manga.MangaExtensionManager
+ import eu.kanade.tachiyomi.source.CatalogueSource
+ import kotlinx.collections.immutable.PersistentMap
+@@ -26,8 +24,7 @@ import kotlinx.coroutines.flow.filterNotNull
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.sync.Semaphore
+-import kotlinx.coroutines.sync.withPermit
++import kotlinx.coroutines.withContext
+ import tachiyomi.core.common.preference.toggle
+ import tachiyomi.domain.entries.manga.interactor.GetManga
+ import tachiyomi.domain.entries.manga.interactor.NetworkToLocalManga
+@@ -46,6 +43,7 @@ abstract class MangaSearchScreenModel(
+     private val preferences: SourcePreferences = Injekt.get(),
+ ) : StateScreenModel<MangaSearchScreenModel.State>(initialState) {
+ 
++    private val coroutineDispatcher = Dispatchers.IO.limitedParallelism(5)
+     private var searchJob: Job? = null
+ 
+     private val enabledLanguages = sourcePreferences.enabledLanguages().get()
+@@ -153,14 +151,13 @@ abstract class MangaSearchScreenModel(
+             )
+         }
+         searchJob = screenModelScope.launch(Dispatchers.IO) {
+-            val permits = Semaphore(NimiEngine.current(Injekt.get<Application>()).searchSlots)
+             sources.map { source ->
+                 async {
+                     if (state.value.items[source] !is MangaSearchItemResult.Loading) {
+                         return@async
+                     }
+                     try {
+-                        val page = permits.withPermit {
++                        val page = withContext(coroutineDispatcher) {
+                             source.getSearchManga(1, query, source.getFilterList())
+                         }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/AniyomiMPVView.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/AniyomiMPVView.kt
+index 2556bb9..a1c985c 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/AniyomiMPVView.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/AniyomiMPVView.kt
+@@ -115,7 +115,7 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
+         setVo(if (decoderPreferences.gpuNext().get()) "gpu-next" else "gpu")
+         MPVLib.setPropertyBoolean("pause", true)
+         MPVLib.setOptionString("profile", "fast")
+-        MPVLib.setOptionString("hwdec", if (decoderPreferences.tryHWDecoding().get()) "auto" else "no")
++        MPVLib.setOptionString("hwdec", PlayerStabilityPolicy.decoderOption(decoderPreferences.tryHWDecoding().get()))
+         when (decoderPreferences.videoDebanding().get()) {
+             Debanding.None -> {}
+             Debanding.CPU -> MPVLib.setOptionString("vf", "gradfun=radius=12")
+@@ -137,7 +137,9 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
+         // Limit demuxer cache since the defaults are too high for mobile devices
+         val cacheMegs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) 64 else 32
+         MPVLib.setOptionString("demuxer-max-bytes", "${cacheMegs * 1024 * 1024}")
+-        MPVLib.setOptionString("demuxer-max-back-bytes", "${cacheMegs * 1024 * 1024}")
++        // Preserve forward buffering; retain fewer already-played packets on mobile.
++        val backCacheMegs = PlayerStabilityPolicy.backCacheMiB(cacheMegs)
++        MPVLib.setOptionString("demuxer-max-back-bytes", "${backCacheMegs * 1024 * 1024}")
+         //
+         val screenshotDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+         screenshotDir.mkdirs()
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
+index 6ec286b..7f6901f 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
+@@ -23,6 +23,7 @@
+ package eu.kanade.tachiyomi.ui.player
+ 
+ import android.annotation.SuppressLint
++import android.app.KeyguardManager
+ import android.app.PictureInPictureParams
+ import android.content.BroadcastReceiver
+ import android.content.Context
+@@ -48,6 +49,7 @@ import androidx.activity.viewModels
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.layout.boundsInWindow
+ import androidx.compose.ui.layout.onGloballyPositioned
++import androidx.core.content.ContextCompat
+ import androidx.core.net.toUri
+ import androidx.core.view.WindowCompat
+ import androidx.core.view.WindowInsetsCompat
+@@ -62,6 +64,7 @@ import aniyomi.core.common.torrent.TorrentServerApi
+ import aniyomi.core.common.torrent.TorrentServerUtils
+ import com.hippo.unifile.UniFile
+ import eu.kanade.presentation.theme.TachiyomiTheme
++import eu.kanade.tachiyomi.App
+ import eu.kanade.tachiyomi.animesource.model.ChapterType
+ import eu.kanade.tachiyomi.animesource.model.Hoster
+ import eu.kanade.tachiyomi.animesource.model.HttpServer
+@@ -144,6 +147,33 @@ class PlayerActivity : BaseActivity() {
+     private var pipReceiver: BroadcastReceiver? = null
+     private var httpServer: HttpServer? = null
+ 
++    @Volatile
++    internal var playerReady = false
++        private set
++
++    @Volatile
++    private var playbackVisible = false
++    private var screenOffReceiverRegistered = false
++    private val keyguardManager by lazy { getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager }
++    private val screenOffReceiver = object : BroadcastReceiver() {
++        override fun onReceive(context: Context?, intent: Intent?) {
++            if (intent?.action == Intent.ACTION_SCREEN_OFF) pauseForHiddenScreen()
++        }
++    }
++
++    internal fun canResumePlayback(): Boolean = PlayerStabilityPolicy.canPlay(
++        screenInteractive = powerManager.isInteractive,
++        keyguardLocked = keyguardManager.isKeyguardLocked,
++        visible = playbackVisible && playerReady,
++        finishing = isFinishing || isDestroyed,
++    )
++
++    private fun pauseForHiddenScreen() {
++        viewModel.pause()
++        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
++        viewModel.saveCurrentEpisodeWatchingProgress()
++    }
++
+     private val noisyReceiver = object : BroadcastReceiver() {
+         var initialized = false
+         override fun onReceive(context: Context?, intent: Intent?) {
+@@ -236,7 +266,17 @@ class PlayerActivity : BaseActivity() {
+         super.onCreate(savedInstanceState)
+         setContentView(binding.root)
+ 
++        // Release existing cover cache before allocating the native video player.
++        (application as? App)?.releaseCoverMemoryForPlayer()
+         setupPlayerMPV()
++        playerReady = true
++        ContextCompat.registerReceiver(
++            this,
++            screenOffReceiver,
++            IntentFilter(Intent.ACTION_SCREEN_OFF),
++            ContextCompat.RECEIVER_NOT_EXPORTED,
++        )
++        screenOffReceiverRegistered = true
+         setupPlayerAudio()
+         setupMediaSession()
+         setupPlayerOrientation()
+@@ -270,7 +310,12 @@ class PlayerActivity : BaseActivity() {
+                 PlayerControls(
+                     viewModel = viewModel,
+                     onBackPress = {
+-                        if (isPipSupportedAndEnabled && player.paused == false && playerPreferences.pipOnExit().get()) {
++                        if (
++                            canResumePlayback() &&
++                            isPipSupportedAndEnabled &&
++                            player.paused == false &&
++                            playerPreferences.pipOnExit().get()
++                        ) {
+                             enterPictureInPictureMode(createPipParams())
+                         } else {
+                             finish()
+@@ -295,6 +340,14 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     override fun onDestroy() {
++        playbackVisible = false
++        playerReady = false
++        if (screenOffReceiverRegistered) {
++            unregisterReceiver(screenOffReceiver)
++            screenOffReceiverRegistered = false
++        }
++        pipReceiver?.let { unregisterReceiver(it) }
++        pipReceiver = null
+         player.isExiting = true
+ 
+         httpServer?.stop()
+@@ -325,7 +378,11 @@ class PlayerActivity : BaseActivity() {
+     override fun onPause() {
+         viewModel.saveCurrentEpisodeWatchingProgress()
+ 
+-        if (isInPictureInPictureMode) {
++        val pausePlayback = PlayerStabilityPolicy.shouldPauseOnPause(
++            inPictureInPicture = isInPictureInPictureMode,
++            canPlay = canResumePlayback(),
++        )
++        if (!pausePlayback) {
+             super.onPause()
+             return
+         }
+@@ -335,13 +392,17 @@ class PlayerActivity : BaseActivity() {
+             viewModel.deletePendingEpisodes()
+             MPVLib.command(arrayOf("stop"))
+         } else {
+-            viewModel.pause()
++            pauseForHiddenScreen()
+         }
+ 
+         super.onPause()
+     }
+ 
+     override fun onStop() {
++        // A stopped activity is not visible, including a hidden or locked PiP window.
++        playbackVisible = false
++        player.isExiting = true
++        pauseForHiddenScreen()
+         window.attributes.screenBrightness.let {
+             if (playerPreferences.rememberPlayerBrightness().get() && it != -1f) {
+                 playerPreferences.playerBrightnessValue().set(it)
+@@ -356,7 +417,12 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     override fun onUserLeaveHint() {
+-        if (isPipSupportedAndEnabled && player.paused == false && playerPreferences.pipOnExit().get()) {
++        if (
++            canResumePlayback() &&
++            isPipSupportedAndEnabled &&
++            player.paused == false &&
++            playerPreferences.pipOnExit().get()
++        ) {
+             enterPictureInPictureMode()
+         }
+         super.onUserLeaveHint()
+@@ -364,7 +430,12 @@ class PlayerActivity : BaseActivity() {
+ 
+     @Deprecated("Deprecated in Java")
+     override fun onBackPressed() {
+-        if (isPipSupportedAndEnabled && player.paused == false && playerPreferences.pipOnExit().get()) {
++        if (
++            canResumePlayback() &&
++            isPipSupportedAndEnabled &&
++            player.paused == false &&
++            playerPreferences.pipOnExit().get()
++        ) {
+             if (viewModel.sheetShown.value == Sheets.None &&
+                 viewModel.panelShown.value == Panels.None &&
+                 viewModel.dialogShown.value == Dialogs.None
+@@ -378,6 +449,8 @@ class PlayerActivity : BaseActivity() {
+ 
+     override fun onStart() {
+         super.onStart()
++        playbackVisible = true
++        player.isExiting = false
+         setPictureInPictureParams(createPipParams())
+         WindowCompat.setDecorFitsSystemWindows(window, false)
+         window.setFlags(
+@@ -690,6 +763,12 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     internal fun onObserverEvent(property: String, value: Boolean) {
++        if (!playerReady) return
++        // Reject late file-load/script resumes even after the activity has stopped.
++        if (property == "pause" && !value && !canResumePlayback()) {
++            pauseForHiddenScreen()
++            return
++        }
+         if (player.isExiting) return
+         when (property) {
+             "pause" -> {
+@@ -772,7 +851,7 @@ class PlayerActivity : BaseActivity() {
+             }
+         }
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+-            val autoEnter = playerPreferences.pipOnExit().get()
++            val autoEnter = canResumePlayback() && isPipSupportedAndEnabled && playerPreferences.pipOnExit().get()
+             builder.setAutoEnterEnabled(player.paused == false && autoEnter)
+             builder.setSeamlessResizeEnabled(player.paused == false && autoEnter)
+         }
+@@ -962,7 +1041,7 @@ class PlayerActivity : BaseActivity() {
+                     override fun onStop() {
+                         super.onStop()
+                         isActive = false
+-                        this@PlayerActivity.onStop()
++                        pauseForHiddenScreen()
+                     }
+                 },
+             )
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicy.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicy.kt
+new file mode 100644
+index 0000000..0d3bb82
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicy.kt
+@@ -0,0 +1,20 @@
++package eu.kanade.tachiyomi.ui.player
++
++/** Shared decisions for lifecycle and asynchronous player callbacks. No device I/O. */
++internal object PlayerStabilityPolicy {
++    // Safe default on every ABI; the existing decoder setting can explicitly opt into hardware.
++    fun decoderOption(hardwareEnabled: Boolean): String = if (hardwareEnabled) "auto" else "no"
++
++    fun canPlay(
++        screenInteractive: Boolean,
++        keyguardLocked: Boolean,
++        visible: Boolean,
++        finishing: Boolean,
++    ): Boolean = screenInteractive && !keyguardLocked && visible && !finishing
++
++    fun shouldPauseOnPause(inPictureInPicture: Boolean, canPlay: Boolean): Boolean =
++        !inPictureInPicture || !canPlay
++
++    // Keep the forward buffer; use at most one quarter of it for rewind history.
++    fun backCacheMiB(forwardCacheMiB: Int): Int = (forwardCacheMiB / 4).coerceIn(1, 16)
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
+index e7977fe..41c0592 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
+@@ -650,6 +650,10 @@ class PlayerViewModel @JvmOverloads constructor(
+     }
+ 
+     fun pause() {
++        if (!activity.playerReady) {
++            _paused.update { true }
++            return
++        }
+         activity.player.paused = true
+         _paused.update { true }
+         runCatching {
+@@ -658,6 +662,10 @@ class PlayerViewModel @JvmOverloads constructor(
+     }
+ 
+     fun unpause() {
++        if (!activity.canResumePlayback()) {
++            pause()
++            return
++        }
+         activity.player.paused = false
+         _paused.update { false }
+     }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/settings/DecoderPreferences.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/settings/DecoderPreferences.kt
+index 9313fe1..1e44576 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/settings/DecoderPreferences.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/settings/DecoderPreferences.kt
+@@ -7,7 +7,8 @@ import tachiyomi.core.common.preference.getEnum
+ class DecoderPreferences(
+     private val preferenceStore: PreferenceStore,
+ ) {
+-    fun tryHWDecoding() = preferenceStore.getBoolean("pref_try_hwdec", true)
++    // Use a fresh setting for the stability candidate so upgrades start safely as well.
++    fun tryHWDecoding() = preferenceStore.getBoolean("pref_try_hwdec_stability_v1", false)
+     fun gpuNext() = preferenceStore.getBoolean("pref_gpu_next", false)
+     fun videoDebanding() = preferenceStore.getEnum("pref_video_debanding", Debanding.None)
+     fun useYUV420P() = preferenceStore.getBoolean("use_yuv420p", true)
+diff --git a/app/src/main/res/values/nimivue_engine.xml b/app/src/main/res/values/nimivue_engine.xml
+deleted file mode 100644
+index 0a6c6b8..0000000
+--- a/app/src/main/res/values/nimivue_engine.xml
++++ /dev/null
+@@ -1,16 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<resources>
+-    <string name="nimi_engine_title">Nimi Engine 2.0</string>
+-    <string name="nimi_engine_summary">%1$s · Covers and global search</string>
+-    <string name="nimi_engine_eco">Eco</string>
+-    <string name="nimi_engine_balanced">Balanced</string>
+-    <string name="nimi_engine_turbo">Turbo</string>
+-    <string name="nimi_engine_eco_info">Use less memory for covers and skip fades.</string>
+-    <string name="nimi_engine_balanced_info">Balance cover caching with anime and manga searches.</string>
+-    <string name="nimi_engine_turbo_info">Search more sources at once and keep more covers in memory.</string>
+-    <string name="nimi_engine_limits">Up to %1$d sources per search · %2$d%% image cache budget</string>
+-    <string name="nimi_engine_low_ram">Low memory limits apply on this device.</string>
+-    <string name="nimi_engine_saver">Battery Saver temporarily applies Eco limits.</string>
+-    <string name="nimi_engine_hint">Search limits apply to your next query. Restart Nimivue to apply cover settings.</string>
+-    <string name="nimi_engine_apply">Apply</string>
+-</resources>
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/data/engine/NimiEngineTest.kt b/app/src/test/java/eu/kanade/tachiyomi/data/engine/NimiEngineTest.kt
+deleted file mode 100644
+index a9902e8..0000000
+--- a/app/src/test/java/eu/kanade/tachiyomi/data/engine/NimiEngineTest.kt
++++ /dev/null
+@@ -1,48 +0,0 @@
+-package eu.kanade.tachiyomi.data.engine
+-
+-import org.junit.jupiter.api.Assertions.assertEquals
+-import org.junit.jupiter.api.Assertions.assertTrue
+-import org.junit.jupiter.api.Test
+-
+-class NimiEngineTest {
+-    @Test
+-    fun restoresKnownModesAndDefaultsSafely() {
+-        assertEquals(EngineMode.BALANCED, NimiEngine.parse(null))
+-        assertEquals(EngineMode.BALANCED, NimiEngine.parse("unknown"))
+-        EngineMode.entries.forEach { assertEquals(it, NimiEngine.parse(it.name)) }
+-    }
+-
+-    @Test
+-    fun boundsSearchAndCoverWork() {
+-        val normal = EngineMode.entries.map { NimiEngine.limits(it, lowRam = false, powerSave = false) }
+-        assertEquals(listOf(2, 4, 6), normal.map { it.searchSlots })
+-        assertEquals(listOf(10, 20, 25), normal.map { it.cachePercent })
+-        assertEquals(listOf(4, 8, 10), normal.map { it.fetchWorkers })
+-        assertEquals(listOf(2, 3, 4), normal.map { it.decodeWorkers })
+-    }
+-
+-    @Test
+-    fun batterySaverOverridesTurboWithoutChangingStoredMode() {
+-        val eco = NimiEngine.limits(EngineMode.ECO, lowRam = false, powerSave = false)
+-        EngineMode.entries.forEach {
+-            assertEquals(eco, NimiEngine.limits(it, lowRam = false, powerSave = true))
+-        }
+-    }
+-
+-    @Test
+-    fun lowMemoryCapWinsEvenWithPowerSavingEnabled() {
+-        EngineMode.entries.forEach { mode ->
+-            listOf(true, false).forEach { saver ->
+-                val limits = NimiEngine.limits(mode, lowRam = true, powerSave = saver)
+-                assertEquals(EngineLimits(8, 3, 1, 2, 0), limits)
+-            }
+-        }
+-    }
+-
+-    @Test
+-    fun ecoSkipsTransitionsAndKeepsTheCacheAvailable() {
+-        val limits = NimiEngine.limits(EngineMode.ECO, lowRam = false, powerSave = false)
+-        assertEquals(0, limits.fadeMillis)
+-        assertTrue(limits.cachePercent > 0)
+-    }
+-}
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicyTest.kt b/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicyTest.kt
+new file mode 100644
+index 0000000..1b58778
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicyTest.kt
+@@ -0,0 +1,68 @@
++package eu.kanade.tachiyomi.ui.player
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class PlayerStabilityPolicyTest {
++    @Test
++    fun softwareDefaultAndExplicitHardwareOptIn() {
++        assertEquals("no", PlayerStabilityPolicy.decoderOption(false))
++        assertEquals("auto", PlayerStabilityPolicy.decoderOption(true))
++    }
++
++    @Test
++    fun screenOffAlwaysBlocksPlayback() {
++        listOf(false, true).forEach { locked ->
++            listOf(false, true).forEach { visible ->
++                listOf(false, true).forEach { finishing ->
++                    assertFalse(PlayerStabilityPolicy.canPlay(false, locked, visible, finishing))
++                }
++            }
++        }
++    }
++
++    @Test
++    fun lockScreenAlwaysBlocksPlayback() {
++        assertFalse(PlayerStabilityPolicy.canPlay(true, true, true, false))
++    }
++
++    @Test
++    fun hiddenActivityCannotResumeFromLateCallback() {
++        assertFalse(PlayerStabilityPolicy.canPlay(true, false, false, false))
++    }
++
++    @Test
++    fun finishingActivityCannotResume() {
++        assertFalse(PlayerStabilityPolicy.canPlay(true, false, true, true))
++    }
++
++    @Test
++    fun visibleUnlockedVideoCanPlay() {
++        assertTrue(PlayerStabilityPolicy.canPlay(true, false, true, false))
++    }
++
++    @Test
++    fun onlyVisibleUnlockedPipSurvivesPause() {
++        listOf(false, true).forEach { pip ->
++            listOf(false, true).forEach { canPlay ->
++                assertEquals(!(pip && canPlay), PlayerStabilityPolicy.shouldPauseOnPause(pip, canPlay))
++            }
++        }
++    }
++
++    @Test
++    fun screenOffBlocksPipEvenWhenPipModeRemainsSet() {
++        val allowed = PlayerStabilityPolicy.canPlay(false, false, true, false)
++        assertTrue(PlayerStabilityPolicy.shouldPauseOnPause(true, allowed))
++    }
++
++    @Test
++    fun rewindBudgetIsBoundedForBothExistingForwardBudgets() {
++        assertEquals(8, PlayerStabilityPolicy.backCacheMiB(32))
++        assertEquals(16, PlayerStabilityPolicy.backCacheMiB(64))
++        assertEquals(16, PlayerStabilityPolicy.backCacheMiB(1024))
++        assertEquals(1, PlayerStabilityPolicy.backCacheMiB(0))
++    }
++}

@@ -1,0 +1,66 @@
+{
+  "NOTICE": {
+    "before": "4456bd62b73c790ccf5b06b6718706f721a1a0746d22a2fc063fe3be740aac42",
+    "after": "fa1a802c0d389e722bb96a31eac299b3c94dd574250bb31f2c66a9dd516ebd00"
+  },
+  "app/src/main/assets/licenses/NOTICE.txt": {
+    "before": "4456bd62b73c790ccf5b06b6718706f721a1a0746d22a2fc063fe3be740aac42",
+    "after": "fa1a802c0d389e722bb96a31eac299b3c94dd574250bb31f2c66a9dd516ebd00"
+  },
+  "app/src/main/java/eu/kanade/presentation/more/settings/screen/NimiEngineCard.kt": {
+    "before": "d7ca28ddfbd47f373bc7e54460b6edb23ea1f85e63741ba7c81cb98b85df4789",
+    "after": null
+  },
+  "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt": {
+    "before": "125bf2109ee21a7311109d505027b4d12486041e06f6e42b87bdf5095746ef8c",
+    "after": "e0987c01c443b99bd03d9e285a862ba8013d7ba75e547d5e9d0a641ee7c1be65"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/App.kt": {
+    "before": "310784da609193106d995248dcce69c6206dd7b048a3ea9f31813a91c437d623",
+    "after": "2776f279c3d8c66b8802838c089569cfa36803776b2b767ad5b6a93eba1c287e"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/data/engine/NimiEngine.kt": {
+    "before": "277260364a250ae2466cb133a1a49c046bf171cd7d0ba303e0a8a3f12875f9f6",
+    "after": null
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt": {
+    "before": "4c7c1afe1003fece971cb3f4900e523e805956086ef2ec081e3ae42e676447b6",
+    "after": "2524d18fa11c49295bc3cee12d94b380d04bbc38ae543a9d3675c8b0d413d9ee"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt": {
+    "before": "0402ca9d8caaaf21a442b908261f8491b31a2dd811a65d6a739ab63b097f5cb7",
+    "after": "4b864f4c86daf3fb8fcf708898f23243b8162f41642a6362cc53565b5ac3c2ec"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/AniyomiMPVView.kt": {
+    "before": "8813c7d41c839b1d0f75c4e0fd8c97a1b44e5f3db7b9accec76f8d2b2523a0fe",
+    "after": "7e6e27308ec313ef4cabbc35b104d9185df71b4527cbab5fdc6661e107faa858"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt": {
+    "before": "6b86af938f4f79071485aa48391d687d7f9986b19683e7d44f56db788f31febb",
+    "after": "c11a3f1d585b1a271a6a09a3ed5485016bf2a3c6b6961a0770a6c7436450d07a"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicy.kt": {
+    "before": null,
+    "after": "572ef98fa31c04a52dd07772e21ad734ea1b45eb3f0b1281d4617c1e47a01f61"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt": {
+    "before": "358daf7a0bc53372e07a018159e6d0d281d73db6df7c2f28483046724f2ebb3b",
+    "after": "16fd240a91314c6477404c013eb6bc67a30eb1a692cbe2e8972c4ed04f1326fd"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/settings/DecoderPreferences.kt": {
+    "before": "d3553e8d9dc8480d6970b7848c34c5ecc76e91d220b4f63d8cb9f47dc509832c",
+    "after": "8c3f33d23b56d33b0773dedf4cd364e193e4669979b0e84ebbd9ef1e7c2bce6e"
+  },
+  "app/src/main/res/values/nimivue_engine.xml": {
+    "before": "e5f40886398a1c672ba99cba6b0a21e7ed74609741f23f624de48859aacd701e",
+    "after": null
+  },
+  "app/src/test/java/eu/kanade/tachiyomi/data/engine/NimiEngineTest.kt": {
+    "before": "cb568cb815fdb8ea1124beb9ae5081f8aae4cd0b1b79d8b5281daa97dcb10338",
+    "after": null
+  },
+  "app/src/test/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicyTest.kt": {
+    "before": null,
+    "after": "739f4978374d06de11e65483935fd8074d98520fbc14dfde0e3338464e72a07f"
+  }
+}

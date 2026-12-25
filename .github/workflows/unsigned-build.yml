@@ -1,4 +1,4 @@
-name: Nimivue 1.0.10 unsigned builds
+name: Nimivue 1.0.11 unsigned builds
 on:
   push:
     branches: [main]
@@ -54,24 +54,24 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew spotlessCheck :app:testReleaseUnitTest :app:assemblePreview -Plab-optimized -Pnimivue-continuity-rc -Pnimivue-version=1.0.10 -Pnimivue-version-code=2011 --console=plain --stacktrace
-      - name: Confirm engine tests ran
+          ./gradlew spotlessCheck :app:testReleaseUnitTest :app:assemblePreview -Plab-optimized -Pnimivue-continuity-rc -Pnimivue-version=1.0.11 -Pnimivue-version-code=2012 --console=plain --stacktrace
+      - name: Confirm player stability tests ran
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET
           cases = [case for p in Path("source/app/build/test-results/testReleaseUnitTest").rglob("TEST-*.xml")
-                   for case in ET.parse(p).iter("testcase") if case.get("classname", "").endswith(".NimiEngineTest")]
-          assert len({c.get("name") for c in cases}) >= 5 and all(not list(c.iterfind("failure")) and
+                   for case in ET.parse(p).iter("testcase") if case.get("classname", "").endswith(".PlayerStabilityPolicyTest")]
+          assert len({c.get("name") for c in cases}) == 9 and all(not list(c.iterfind("failure")) and
               c.find("error") is None and c.find("skipped") is None for c in cases)
-          print("Nimi Engine tests passed:", len(cases))
+          print("Player stability tests passed:", len(cases))
           PY
       - name: Verify native payload and export unsigned candidates
         run: python3 scripts/package_unsigned.py
       - name: Upload unsigned candidates and validation only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: nimivue-1.0.10-2011-UNSIGNED
+          name: nimivue-1.0.11-2012-UNSIGNED
           path: |
             unsigned/*.apk
             unsigned/VALIDATION.json

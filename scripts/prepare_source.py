@@ -22,6 +22,35 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def apply_stability_overlay(source):
+    """Verify every input and output of the source-only 2012 rollback."""
+    manifest = json.loads((ROOT / "overlay/stability-2012-manifest.json").read_text())
+    patch = ROOT / "overlay/stability-2012.patch"
+    for filename, row in manifest.items():
+        rel = PurePosixPath(filename)
+        assert not rel.is_absolute() and ".." not in rel.parts, filename
+        assert filename == "NOTICE" or filename.startswith("app/src/"), filename
+        assert not SENSITIVE.search(filename), filename
+        target = source / filename
+        assert target.resolve().is_relative_to(source.resolve()) and not target.is_symlink(), filename
+        if row["before"] is None:
+            assert not target.exists() and row["after"], filename
+        else:
+            assert target.is_file() and digest(target) == row["before"], filename
+    stats = subprocess.check_output(["git", "apply", "--numstat", "-z", str(patch)], cwd=source)
+    paths = {line.split(b"\t", 2)[2].decode() for line in stats.split(b"\0") if line}
+    assert paths == set(manifest), "Patch paths differ from reviewed manifest"
+    subprocess.run(["git", "apply", "--check", str(patch)], cwd=source, check=True)
+    subprocess.run(["git", "apply", str(patch)], cwd=source, check=True)
+    for filename, row in manifest.items():
+        target = source / filename
+        if row["after"] is None:
+            assert not target.exists(), filename
+        else:
+            assert target.is_file() and not target.is_symlink() and digest(target) == row["after"], filename
+    print("PASS: verified 2012 stability overlay, including Nimi Engine removal")
+
+
 def prepare():
     assert not SOURCE.exists(), "Use a fresh workspace"
     with tempfile.TemporaryDirectory() as tmp:
@@ -59,6 +88,7 @@ def prepare():
             target.unlink()
         else:
             assert digest(target) == row["after"], filename
+    apply_stability_overlay(SOURCE)
     (SOURCE / "scripts").mkdir(exist_ok=True)
     shutil.copyfile(ROOT / "checks/installer_security_test.py", SOURCE / "scripts/installer_security_test.py")
     subprocess.run(["python3", "scripts/installer_security_test.py", "-v"], cwd=SOURCE, check=True)
