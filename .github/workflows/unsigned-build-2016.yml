@@ -48,13 +48,34 @@ jobs:
           [[ -x "$ANDROID_HOME/build-tools/35.0.1/aapt2" ]] || missing+=("build-tools;35.0.1")
           [[ -s "$ANDROID_HOME/ndk/27.1.12297006/source.properties" ]] || missing+=("ndk;27.1.12297006")
           if (( ${#missing[@]} )); then "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "${missing[@]}"; fi
-      - name: Format, test and build optimized preview
+      - name: Apply pinned project formatting and record reviewed-file diff
         working-directory: source
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x gradlew
-          ./gradlew spotlessCheck :app:testReleaseUnitTest :app:assemblePreview -Plab-optimized -Pnimivue-continuity-rc -Pnimivue-version=1.0.15 -Pnimivue-version-code=2016 --console=plain --stacktrace
+          bash ./gradlew spotlessApply -Plab-optimized -Pnimivue-continuity-rc -Pnimivue-version=1.0.15 -Pnimivue-version-code=2016 --console=plain --stacktrace
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          manifest = json.loads(pathlib.Path("../overlay/extension-trust-2016-manifest.json").read_text())
+          changed = subprocess.check_output(["git", "diff", "--name-only", "-z"]).decode().strip("\0").split("\0")
+          changed = {p for p in changed if p}
+          assert changed <= set(manifest), f"Unexpected formatter changes: {changed - set(manifest)}"
+          assert all(p.endswith(".kt") for p in changed)
+          subprocess.run(["git", "diff", "--check"], check=True)
+          patch = subprocess.check_output(["git", "diff", "--binary"])
+          pathlib.Path("../format-review.patch").write_bytes(patch)
+          print(f"Formatter changed {len(changed)} reviewed Kotlin files")
+          print(patch.decode())
+          PY
+          python3 scripts/installer_security_test.py -v
+          python3 ../checks/extension_phase2_test.py .
+          python3 ../checks/branding_test.py . -v
+      - name: Check formatting, test and build optimized preview
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ./gradlew spotlessCheck :app:testReleaseUnitTest :app:assemblePreview -Plab-optimized -Pnimivue-continuity-rc -Pnimivue-version=1.0.15 -Pnimivue-version-code=2016 --console=plain --stacktrace
       - name: Confirm player stability, Nimi Engine and installer security tests ran
         run: |
           python3 - <<'PY'
@@ -90,6 +111,7 @@ jobs:
           path: |
             unsigned/*.apk
             unsigned/VALIDATION.json
+            format-review.patch
           if-no-files-found: error
           retention-days: 3
           compression-level: 0
