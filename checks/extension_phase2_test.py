@@ -56,5 +56,19 @@ class ExtensionPhaseTwoTest(unittest.TestCase):
         dialog = (APP / "presentation/browse/manga/MangaExtensionsScreen.kt").read_text()
         self.assertIn('Text(text = "Not now")', dialog)
 
+    def test_manga_publisher_snapshot_persists_from_catalog_to_install(self):
+        model = (EXT / "manga/model/MangaExtension.kt").read_text()
+        api = (EXT / "manga/api/MangaExtensionApi.kt").read_text()
+        manager = (EXT / "manga/MangaExtensionManager.kt").read_text()
+        installer = (EXT / "manga/util/MangaExtensionInstaller.kt").read_text()
+        self.assertIn("val repositoryFingerprint: String", model)
+        self.assertIn("repositoryFingerprint = repo.signingKeyFingerprint", api)
+        self.assertIn("sameRepositoryFingerprint(", manager)
+        self.assertIn("extension.repositoryFingerprint", manager)
+        self.assertIn("current.repositoryFingerprint", manager)
+        self.assertIn("sameRepositoryFingerprint(", installer)
+        self.assertLess(installer.index("sameRepositoryFingerprint("), installer.index("matchesArchive("))
+        self.assertIn("val repositoryFingerprint = extension.repositoryFingerprint", installer)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

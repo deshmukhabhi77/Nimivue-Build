@@ -1,0 +1,248 @@
+diff --git a/app/src/main/java/eu/kanade/domain/extension/anime/interactor/GetAnimeExtensionsByType.kt b/app/src/main/java/eu/kanade/domain/extension/anime/interactor/GetAnimeExtensionsByType.kt
+index 6cd31df..0e31b33 100644
+--- a/app/src/main/java/eu/kanade/domain/extension/anime/interactor/GetAnimeExtensionsByType.kt
++++ b/app/src/main/java/eu/kanade/domain/extension/anime/interactor/GetAnimeExtensionsByType.kt
+@@ -35,7 +35,9 @@ class GetAnimeExtensionsByType(
+             val available = _available
+                 .filter { extension ->
+                     _installed.none { it.pkgName == extension.pkgName } &&
+-                        _untrusted.none { it.pkgName == extension.pkgName && it.isShared && it.artifactSha256 != null } &&
++                        _untrusted.none {
++                            it.pkgName == extension.pkgName && it.isShared && it.artifactSha256 != null
++                        } &&
+                         (showNsfwSources || !extension.isNsfw)
+                 }
+                 .flatMap { ext ->
+diff --git a/app/src/main/java/eu/kanade/domain/extension/manga/interactor/GetMangaExtensionsByType.kt b/app/src/main/java/eu/kanade/domain/extension/manga/interactor/GetMangaExtensionsByType.kt
+index db17bf6..47b0413 100644
+--- a/app/src/main/java/eu/kanade/domain/extension/manga/interactor/GetMangaExtensionsByType.kt
++++ b/app/src/main/java/eu/kanade/domain/extension/manga/interactor/GetMangaExtensionsByType.kt
+@@ -35,7 +35,9 @@ class GetMangaExtensionsByType(
+             val available = _available
+                 .filter { extension ->
+                     _installed.none { it.pkgName == extension.pkgName } &&
+-                        _untrusted.none { it.pkgName == extension.pkgName && it.isShared && it.artifactSha256 != null } &&
++                        _untrusted.none {
++                            it.pkgName == extension.pkgName && it.isShared && it.artifactSha256 != null
++                        } &&
+                         (showNsfwSources || !extension.isNsfw)
+                 }
+                 .flatMap { ext ->
+diff --git a/app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt b/app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt
+index ec590b3..ac72b75 100644
+--- a/app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt
+@@ -540,12 +540,16 @@ fun ExtensionTrustDialog(
+         text = {
+             Column(Modifier.verticalScroll(rememberScrollState())) {
+                 if (shared && digest != null) {
+-                    Text("Extensions run with Nimivue’s access. Approve only after verifying the publisher and this APK.")
++                    Text(
++                        "Extensions run with Nimivue’s access. Approve only after verifying the publisher and this APK.",
++                    )
+                     Text("Package: $packageName · version $versionCode")
+                     Text("Signer SHA-256: $signer")
+                     Text("APK SHA-256: $digest")
+                 } else {
+-                    Text("This extension cannot be verified for execution. Its files and library data are retained. Install a verified compatible APK through Android from its trusted publisher.")
++                    Text(
++                        "This extension cannot be verified for execution. Its files and library data are retained. Install a verified compatible APK through Android from its trusted publisher.",
++                    )
+                 }
+             }
+         },
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionReposDialogs.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionReposDialogs.kt
+index 95f3a2f..2078a99 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionReposDialogs.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionReposDialogs.kt
+@@ -70,7 +70,15 @@ fun ExtensionRepoCreateDialog(
+                         Text(text = stringResource(MR.strings.label_add_repo_input))
+                     },
+                     supportingText = {
+-                        Text(text = if (name.isNotEmpty() && nameAlreadyExists) "Re-verify existing repository" else stringResource(MR.strings.information_required_plain))
++                        Text(
++                            text = if (name.isNotEmpty() &&
++                                nameAlreadyExists
++                            ) {
++                                "Re-verify existing repository"
++                            } else {
++                                stringResource(MR.strings.information_required_plain)
++                            },
++                        )
+                     },
+                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                     singleLine = true,
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/anime/AnimeExtensionStoresDialogs.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/anime/AnimeExtensionStoresDialogs.kt
+index e460dfb..7be8cca 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/anime/AnimeExtensionStoresDialogs.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/anime/AnimeExtensionStoresDialogs.kt
+@@ -60,7 +60,17 @@ fun AnimeExtensionStoreCreateDialog(
+                         Text(text = stringResource(MR.strings.extensionStoresScreen_addStoreInput_inputLabel))
+                     },
+                     supportingText = {
+-                        Text(text = errorMessage ?: if (storeAlreadyExists) "Re-verify existing repository" else stringResource(MR.strings.information_required_plain))
++                        Text(
++                            text =
++                            errorMessage
++                                ?: if (storeAlreadyExists) {
++                                    "Re-verify existing repository"
++                                } else {
++                                    stringResource(
++                                        MR.strings.information_required_plain,
++                                    )
++                                },
++                        )
+                     },
+                     isError = errorMessage != null,
+                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+@@ -70,7 +80,11 @@ fun AnimeExtensionStoreCreateDialog(
+                     modifier = Modifier.fillMaxWidth(),
+                     state = fingerprint,
+                     label = { Text("Verified publisher SHA-256") },
+-                    supportingText = { Text("Obtain the fingerprint independently from the publisher. Existing repositories can be re-verified.") },
++                    supportingText = {
++                        Text(
++                            "Obtain the fingerprint independently from the publisher. Existing repositories can be re-verified.",
++                        )
++                    },
+                     lineLimits = TextFieldLineLimits.SingleLine,
+                 )
+             }
+@@ -182,7 +196,11 @@ fun AnimeExtensionStoreConfirmDialog(
+             }
+         },
+         confirmButton = {
+-            TextButton(onClick = { onCreate(fingerprint.text.toString()) }, enabled = !processing && fingerprint.text.isNotBlank()) {
++            TextButton(
++                onClick = { onCreate(fingerprint.text.toString()) },
++                enabled =
++                !processing && fingerprint.text.isNotBlank(),
++            ) {
+                 Text(
+                     text = stringResource(
+                         resource = if (processing) {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArtifactPolicy.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArtifactPolicy.kt
+index 7578a1c..1bd82eb 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArtifactPolicy.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArtifactPolicy.kt
+@@ -11,9 +11,12 @@ internal object ExtensionArtifactPolicy {
+         digest: String?,
+     ): String? {
+         if (
+-            kind !in setOf("anime", "manga") || version <= 0 ||
++            kind !in setOf("anime", "manga") ||
++            version <= 0 ||
+             !packageName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))
+-        ) return null
++        ) {
++            return null
++        }
+         val fingerprint = ExtensionInstallSecurityPolicy.normalizeFingerprint(signer) ?: return null
+         val sha = ExtensionInstallSecurityPolicy.normalizeFingerprint(digest) ?: return null
+         return "$kind:$packageName:$version:$fingerprint:$sha"
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt
+index fc90c3e..63a2437 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt
+@@ -251,8 +251,10 @@ class AnimeExtensionManager(
+                 current.store.signingKey == extension.store.signingKey &&
+                 current.apkUrl == extension.apkUrl &&
+                 current.apkSha256 == extension.apkSha256 &&
+-                (current.pkgName == extension.pkgName ||
+-                    current.sources.any { source -> extension.pkgName == "${current.pkgName}-${source.id}" })
++                (
++                    current.pkgName == extension.pkgName ||
++                        current.sources.any { source -> extension.pkgName == "${current.pkgName}-${source.id}" }
++                    )
+         }
+     }
+ 
+@@ -312,7 +314,15 @@ class AnimeExtensionManager(
+      */
+     suspend fun trust(extension: AnimeExtension.Untrusted) {
+         if (untrustedExtensionsMapFlow.value[extension.pkgName] != extension || !extension.isShared) return
+-        if (!trustExtension.trust(extension.pkgName, extension.versionCode, extension.signatureHash, extension.artifactSha256)) return
++        if (!trustExtension.trust(
++                extension.pkgName,
++                extension.versionCode,
++                extension.signatureHash,
++                extension.artifactSha256,
++            )
++        ) {
++            return
++        }
+ 
+         // Re-read and re-hash the installed artifact before executing any code.
+         when (val result = AnimeExtensionLoader.loadExtensionFromPkgName(context, extension.pkgName)) {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt
+index 7504df4..ca72d2b 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt
+@@ -148,8 +148,12 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+             val downloadStatus = downloadManager.query(query).use { cursor ->
+                 if (cursor.moveToFirst()) {
+                     val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+-                    val received = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+-                    if (total > ExtensionArtifactPolicy.MAX_APK_BYTES || received > ExtensionArtifactPolicy.MAX_APK_BYTES) {
++                    val received = cursor.getLong(
++                        cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR),
++                    )
++                    if (total > ExtensionArtifactPolicy.MAX_APK_BYTES ||
++                        received > ExtensionArtifactPolicy.MAX_APK_BYTES
++                    ) {
+                         DownloadManager.STATUS_FAILED
+                     } else {
+                         cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt
+index 24af3d0..6edc2ed 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt
+@@ -245,8 +245,10 @@ class MangaExtensionManager(
+                 current.repoUrl == extension.repoUrl &&
+                 current.apkName == extension.apkName &&
+                 current.apkSha256 == extension.apkSha256 &&
+-                (current.pkgName == extension.pkgName ||
+-                    current.sources.any { source -> extension.pkgName == "${current.pkgName}-${source.id}" })
++                (
++                    current.pkgName == extension.pkgName ||
++                        current.sources.any { source -> extension.pkgName == "${current.pkgName}-${source.id}" }
++                    )
+         }
+     }
+ 
+@@ -306,7 +308,15 @@ class MangaExtensionManager(
+      */
+     suspend fun trust(extension: MangaExtension.Untrusted) {
+         if (untrustedExtensionsMapFlow.value[extension.pkgName] != extension || !extension.isShared) return
+-        if (!trustExtension.trust(extension.pkgName, extension.versionCode, extension.signatureHash, extension.artifactSha256)) return
++        if (!trustExtension.trust(
++                extension.pkgName,
++                extension.versionCode,
++                extension.signatureHash,
++                extension.artifactSha256,
++            )
++        ) {
++            return
++        }
+ 
+         // Re-read and re-hash the installed artifact before executing any code.
+         when (val result = MangaExtensionLoader.loadMangaExtensionFromPkgName(context, extension.pkgName)) {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
+index 30c609a..6790f1c 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
+@@ -148,8 +148,12 @@ internal class MangaExtensionInstaller(private val context: Context) {
+             val downloadStatus = downloadManager.query(query).use { cursor ->
+                 if (cursor.moveToFirst()) {
+                     val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+-                    val received = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+-                    if (total > ExtensionArtifactPolicy.MAX_APK_BYTES || received > ExtensionArtifactPolicy.MAX_APK_BYTES) {
++                    val received = cursor.getLong(
++                        cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR),
++                    )
++                    if (total > ExtensionArtifactPolicy.MAX_APK_BYTES ||
++                        received > ExtensionArtifactPolicy.MAX_APK_BYTES
++                    ) {
+                         DownloadManager.STATUS_FAILED
+                     } else {
+                         cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))

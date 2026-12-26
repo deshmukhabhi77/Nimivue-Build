@@ -1,0 +1,42 @@
+{
+  "app/src/main/java/eu/kanade/domain/extension/anime/interactor/GetAnimeExtensionsByType.kt": {
+    "before": "f72631ff668c23c0f6603133341cb709757328a75a3bfa3b5e898121c940895a",
+    "after": "7aa807f0c33469e89169f3f80f8c3d9ef0fbdf223c12db43f73baa53720e6159"
+  },
+  "app/src/main/java/eu/kanade/domain/extension/manga/interactor/GetMangaExtensionsByType.kt": {
+    "before": "effcca20f52bf6cfcbd24b434f4796a5eebcd71d9ec20040ff0b86ca743700a7",
+    "after": "4cdfbb55327e0d3976666868d7381eeebbf214e6401c39afe1efb7805aa82741"
+  },
+  "app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt": {
+    "before": "0bd7bd3217d1d9322879cb9635cddcc55067795f27037009ad0899f1772d4abc",
+    "after": "2bc1f3c68cbc58def85531378133f6357656b1434f24f28930810f8bf9bdcf0d"
+  },
+  "app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionReposDialogs.kt": {
+    "before": "5dbd8eff5f635249d6e64dcd214da3265911c0f716ef631bd157d832d4364373",
+    "after": "35fffab062852545287a5fbaa94c840b4f7c44c6c067bcbb727d4d386c019fdc"
+  },
+  "app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/anime/AnimeExtensionStoresDialogs.kt": {
+    "before": "e94477b3b4cac35a3b8e919435fb3073adfdcfedf7d9fb9f909a8207d811c34d",
+    "after": "2ee845cfd56aa05bc95ed3c4a1be45f2f277146be508ccdf32aa2c6395d16ee0"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArtifactPolicy.kt": {
+    "before": "a861d1201e2b7b948796d2569a1735d817a802750aa5de0af399bf11f96bd277",
+    "after": "a4e2c456ffd0184174d3fed8dca8cf2ea0876b548c4ec63bb34e6cff0a7db93b"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt": {
+    "before": "ab788afe0f16c4a22e84253f33a02c42081f7fb33eba5cfa177462c1f2f0fd58",
+    "after": "9bba8151268a70a2b00b4bc56d1061bac78069c460bdb2f8c2ca25db2a4347dc"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt": {
+    "before": "c20dd43fcb79a32295859120d1922d30003effd171d4906fcbda9798485c7c60",
+    "after": "f5e91b20c19ded38cd480545d6d87812334313ac00e97646e24750a35f42694a"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt": {
+    "before": "42eda4b1463dedbfaf8f1469c0326c56555ffb5913d141028b97b93f5d960484",
+    "after": "9862b18bb9258c83d4b4ad25086d779eae8a7ab67e3b691ef6706f0b8faeeb31"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt": {
+    "before": "f189184ca62d56b8e1cff74b2e420279a6295c9344588f32b564078393b3dcfb",
+    "after": "29a5c883863edb9fb75168fc9dc8e6739774abde1e1eeabe28a061cb9d05ab7f"
+  }
+}

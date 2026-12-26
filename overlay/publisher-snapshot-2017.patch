@@ -1,0 +1,155 @@
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicy.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicy.kt
+index 0d7e427..bc9066a 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicy.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallSecurityPolicy.kt
+@@ -12,6 +12,20 @@ internal object ExtensionInstallSecurityPolicy {
+         return value?.trim()?.replace(":", "")?.lowercase()?.takeIf(fingerprintPattern::matches)
+     }
+ 
++    /**
++     * A catalog selection must retain the same publisher identity until installation.
++     * Legacy unpinned records are not equivalent to a subsequently enrolled publisher.
++     */
++    fun sameRepositoryFingerprint(selected: String, current: String): Boolean {
++        val selectedPin = normalizeFingerprint(selected)
++        val currentPin = normalizeFingerprint(current)
++        if (selectedPin != null || currentPin != null) {
++            return selectedPin != null && selectedPin == currentPin
++        }
++        val legacy = selected == "NO_SIGNING_KEY" || selected.startsWith("NOFINGERPRINT-")
++        return legacy && selected == current
++    }
++
+     // Legacy migrations have no repository pin. They may update a package whose
+     // signer is already installed, but a new APK cannot establish its own trust.
+     fun expectedFingerprint(repositoryFingerprint: String, installedSigner: String?): String? {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt
+index 6edc2ed..9d3d4cc 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt
+@@ -4,6 +4,7 @@ import android.content.Context
+ import android.graphics.drawable.Drawable
+ import eu.kanade.domain.extension.manga.interactor.TrustMangaExtension
+ import eu.kanade.domain.source.service.SourcePreferences
++import eu.kanade.tachiyomi.extension.ExtensionInstallSecurityPolicy
+ import eu.kanade.tachiyomi.extension.ExtensionUpdateNotifier
+ import eu.kanade.tachiyomi.extension.InstallStep
+ import eu.kanade.tachiyomi.extension.manga.api.MangaExtensionApi
+@@ -243,6 +244,10 @@ class MangaExtensionManager(
+         return candidate?.takeIf { current ->
+             current.versionCode == extension.versionCode &&
+                 current.repoUrl == extension.repoUrl &&
++                ExtensionInstallSecurityPolicy.sameRepositoryFingerprint(
++                    extension.repositoryFingerprint,
++                    current.repositoryFingerprint,
++                ) &&
+                 current.apkName == extension.apkName &&
+                 current.apkSha256 == extension.apkSha256 &&
+                 (
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/api/MangaExtensionApi.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/api/MangaExtensionApi.kt
+index 75c4581..1825e23 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/api/MangaExtensionApi.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/api/MangaExtensionApi.kt
+@@ -65,7 +65,7 @@ internal class MangaExtensionApi {
+             with(json) {
+                 response
+                     .parseAs<List<ExtensionJsonObject>>()
+-                    .toExtensions(repoBaseUrl)
++                    .toExtensions(extRepo)
+             }
+         } catch (e: CancellationException) {
+             throw e
+@@ -118,7 +118,8 @@ internal class MangaExtensionApi {
+         return extensionsWithUpdate
+     }
+ 
+-    private fun List<ExtensionJsonObject>.toExtensions(repoUrl: String): List<MangaExtension.Available> {
++    private fun List<ExtensionJsonObject>.toExtensions(repo: ExtensionRepo): List<MangaExtension.Available> {
++        val repoUrl = repo.baseUrl
+         return this
+             .filter {
+                 val libVersion = it.extractLibVersion()
+@@ -137,6 +138,7 @@ internal class MangaExtensionApi {
+                     apkName = it.apk,
+                     iconUrl = "$repoUrl/icon/${it.pkg}.png",
+                     repoUrl = repoUrl,
++                    repositoryFingerprint = repo.signingKeyFingerprint,
+                     apkSha256 = it.sha256,
+                 )
+             }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/model/MangaExtension.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/model/MangaExtension.kt
+index b2da420..b260b20 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/model/MangaExtension.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/model/MangaExtension.kt
+@@ -43,6 +43,7 @@ sealed class MangaExtension {
+         val apkName: String,
+         val iconUrl: String,
+         val repoUrl: String,
++        val repositoryFingerprint: String,
+         val apkSha256: String? = null,
+     ) : MangaExtension() {
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
+index 6790f1c..3e11274 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
+@@ -303,7 +303,14 @@ internal class MangaExtensionInstaller(private val context: Context) {
+                 val repo = checkNotNull(
+                     Injekt.get<MangaExtensionRepoRepository>().getRepo(extension.repoUrl),
+                 )
+-                val repositoryFingerprint = repo.signingKeyFingerprint
++                // The publisher selected from the catalog must still be the enrolled publisher.
++                check(
++                    ExtensionInstallSecurityPolicy.sameRepositoryFingerprint(
++                        extension.repositoryFingerprint,
++                        repo.signingKeyFingerprint,
++                    ),
++                )
++                val repositoryFingerprint = extension.repositoryFingerprint
+                 val trustedFingerprint = ExtensionInstallSecurityPolicy.expectedFingerprint(
+                     repositoryFingerprint,
+                     context.packageManager.installedExtensionSigner(expectedPackage, flags),
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionPublisherSnapshotPolicyTest.kt b/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionPublisherSnapshotPolicyTest.kt
+new file mode 100644
+index 0000000..05fe23b
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionPublisherSnapshotPolicyTest.kt
+@@ -0,0 +1,38 @@
++package eu.kanade.tachiyomi.extension
++
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class ExtensionPublisherSnapshotPolicyTest {
++
++    private val approved = "ab".repeat(32)
++    private val replacement = "cd".repeat(32)
++
++    @Test
++    fun permitsTheSameIndependentlyReviewedPublisher() {
++        assertTrue(ExtensionInstallSecurityPolicy.sameRepositoryFingerprint(approved, approved))
++        assertTrue(ExtensionInstallSecurityPolicy.sameRepositoryFingerprint(approved.uppercase(), approved))
++        assertTrue(
++            ExtensionInstallSecurityPolicy.sameRepositoryFingerprint(
++                approved.chunked(2).joinToString(":"),
++                approved,
++            ),
++        )
++    }
++
++    @Test
++    fun rejectsPublisherChangesDuringPendingInstallation() {
++        assertFalse(ExtensionInstallSecurityPolicy.sameRepositoryFingerprint(approved, replacement))
++        assertFalse(ExtensionInstallSecurityPolicy.sameRepositoryFingerprint(approved, "NO_SIGNING_KEY"))
++        assertFalse(ExtensionInstallSecurityPolicy.sameRepositoryFingerprint("NO_SIGNING_KEY", approved))
++    }
++
++    @Test
++    fun legacyRecordCanOnlyRetainItsOriginalIdentity() {
++        assertTrue(ExtensionInstallSecurityPolicy.sameRepositoryFingerprint("NO_SIGNING_KEY", "NO_SIGNING_KEY"))
++        assertTrue(ExtensionInstallSecurityPolicy.sameRepositoryFingerprint("NOFINGERPRINT-1", "NOFINGERPRINT-1"))
++        assertFalse(ExtensionInstallSecurityPolicy.sameRepositoryFingerprint("NOFINGERPRINT-1", "NOFINGERPRINT-2"))
++        assertFalse(ExtensionInstallSecurityPolicy.sameRepositoryFingerprint("invalid", "invalid"))
++    }
++}
