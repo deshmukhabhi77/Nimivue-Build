@@ -83,8 +83,8 @@ class InstallerSecurityTest(unittest.TestCase):
 
     def test_anime_store_refresh_does_not_silently_replace_the_signer(self):
         repo = (ROOT / "data/src/main/java/mihon/data/extension/anime/repository/AnimeExtensionStoreRepositoryImpl.kt").read_text()
-        self.assertIn("oldKey == newKey || (migratedWithoutKey && validNewKey)", repo)
-        self.assertIn("Extension store signing key changed", repo)
+        self.assertIn("RepositoryFingerprintPolicy.unchanged(store.signing_key, updated.signingKey)", repo)
+        self.assertIn("Repository publisher is unverified or changed", repo)
 
     def test_backups_never_install_apks_or_grant_new_repo_trust(self):
         base = JAVA / "tachiyomi/data/backup/restore/restorers"

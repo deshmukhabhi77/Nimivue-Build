@@ -1,0 +1,1518 @@
+diff --git a/app/src/main/java/eu/kanade/domain/DomainModule.kt b/app/src/main/java/eu/kanade/domain/DomainModule.kt
+index 6079a9c..a51e224 100644
+--- a/app/src/main/java/eu/kanade/domain/DomainModule.kt
++++ b/app/src/main/java/eu/kanade/domain/DomainModule.kt
+@@ -381,8 +381,8 @@ class DomainModule : InjektModule {
+         addFactory { ToggleLanguage(get()) }
+         addFactory { ToggleMangaSource(get()) }
+         addFactory { ToggleMangaSourcePin(get()) }
+-        addFactory { TrustAnimeExtension(get(), get()) }
+-        addFactory { TrustMangaExtension(get(), get()) }
++        addFactory { TrustAnimeExtension(get()) }
++        addFactory { TrustMangaExtension(get()) }
+ 
+         addFactory { ExtensionRepoService(get(), get()) }
+ 
+diff --git a/app/src/main/java/eu/kanade/domain/extension/anime/interactor/GetAnimeExtensionsByType.kt b/app/src/main/java/eu/kanade/domain/extension/anime/interactor/GetAnimeExtensionsByType.kt
+index 486c32f..6cd31df 100644
+--- a/app/src/main/java/eu/kanade/domain/extension/anime/interactor/GetAnimeExtensionsByType.kt
++++ b/app/src/main/java/eu/kanade/domain/extension/anime/interactor/GetAnimeExtensionsByType.kt
+@@ -35,7 +35,7 @@ class GetAnimeExtensionsByType(
+             val available = _available
+                 .filter { extension ->
+                     _installed.none { it.pkgName == extension.pkgName } &&
+-                        _untrusted.none { it.pkgName == extension.pkgName } &&
++                        _untrusted.none { it.pkgName == extension.pkgName && it.isShared && it.artifactSha256 != null } &&
+                         (showNsfwSources || !extension.isNsfw)
+                 }
+                 .flatMap { ext ->
+diff --git a/app/src/main/java/eu/kanade/domain/extension/anime/interactor/TrustAnimeExtension.kt b/app/src/main/java/eu/kanade/domain/extension/anime/interactor/TrustAnimeExtension.kt
+index 8b53215..cf5e59c 100644
+--- a/app/src/main/java/eu/kanade/domain/extension/anime/interactor/TrustAnimeExtension.kt
++++ b/app/src/main/java/eu/kanade/domain/extension/anime/interactor/TrustAnimeExtension.kt
+@@ -1,32 +1,27 @@
+ package eu.kanade.domain.extension.anime.interactor
+ 
+-import android.content.pm.PackageInfo
+-import androidx.core.content.pm.PackageInfoCompat
+ import eu.kanade.domain.source.service.SourcePreferences
+-import mihon.domain.extension.anime.repository.AnimeExtensionStoreRepository
++import eu.kanade.tachiyomi.extension.ExtensionArtifactPolicy
+ import tachiyomi.core.common.preference.getAndSet
+ 
+ class TrustAnimeExtension(
+-    private val repository: AnimeExtensionStoreRepository,
+     private val preferences: SourcePreferences,
+ ) {
+ 
+-    suspend fun isTrusted(pkgInfo: PackageInfo, fingerprints: List<String>): Boolean {
+-        val trustedFingerprints = repository.getAll().map { it.signingKey }.toHashSet()
+-        val key = "${pkgInfo.packageName}:${PackageInfoCompat.getLongVersionCode(pkgInfo)}:${fingerprints.last()}"
+-        return trustedFingerprints.any { fingerprints.contains(it) } || key in preferences.trustedExtensions().get()
+-    }
+-
+-    fun trust(pkgName: String, versionCode: Long, signatureHash: String) {
+-        preferences.trustedExtensions().getAndSet { exts ->
+-            // Remove previously trusted versions
+-            val removed = exts.filterNot { it.startsWith("$pkgName:") }.toMutableSet()
++    internal fun isTrusted(packageName: String, version: Long, signer: String?, digest: String?): Boolean =
++        ExtensionArtifactPolicy.approvalKey("anime", packageName, version, signer, digest)
++            ?.let { it in preferences.verifiedExtensionArtifacts().get() } == true
+ 
+-            removed.also { it += "$pkgName:$versionCode:$signatureHash" }
++    internal fun trust(packageName: String, version: Long, signer: String?, digest: String?): Boolean {
++        val key = ExtensionArtifactPolicy.approvalKey("anime", packageName, version, signer, digest) ?: return false
++        preferences.verifiedExtensionArtifacts().getAndSet { old ->
++            old.filterNot { it.startsWith("anime:$packageName:") }.toSet() + key
+         }
++        return true
+     }
+ 
+     fun revokeAll() {
++        preferences.verifiedExtensionArtifacts().getAndSet { old -> old.filterNot { it.startsWith("anime:") }.toSet() }
+         preferences.trustedExtensions().delete()
+     }
+ }
+diff --git a/app/src/main/java/eu/kanade/domain/extension/manga/interactor/GetMangaExtensionsByType.kt b/app/src/main/java/eu/kanade/domain/extension/manga/interactor/GetMangaExtensionsByType.kt
+index 408b2fa..db17bf6 100644
+--- a/app/src/main/java/eu/kanade/domain/extension/manga/interactor/GetMangaExtensionsByType.kt
++++ b/app/src/main/java/eu/kanade/domain/extension/manga/interactor/GetMangaExtensionsByType.kt
+@@ -35,7 +35,7 @@ class GetMangaExtensionsByType(
+             val available = _available
+                 .filter { extension ->
+                     _installed.none { it.pkgName == extension.pkgName } &&
+-                        _untrusted.none { it.pkgName == extension.pkgName } &&
++                        _untrusted.none { it.pkgName == extension.pkgName && it.isShared && it.artifactSha256 != null } &&
+                         (showNsfwSources || !extension.isNsfw)
+                 }
+                 .flatMap { ext ->
+diff --git a/app/src/main/java/eu/kanade/domain/extension/manga/interactor/TrustMangaExtension.kt b/app/src/main/java/eu/kanade/domain/extension/manga/interactor/TrustMangaExtension.kt
+index 006f650..c8454ec 100644
+--- a/app/src/main/java/eu/kanade/domain/extension/manga/interactor/TrustMangaExtension.kt
++++ b/app/src/main/java/eu/kanade/domain/extension/manga/interactor/TrustMangaExtension.kt
+@@ -1,32 +1,27 @@
+ package eu.kanade.domain.extension.manga.interactor
+ 
+-import android.content.pm.PackageInfo
+-import androidx.core.content.pm.PackageInfoCompat
+ import eu.kanade.domain.source.service.SourcePreferences
+-import mihon.domain.extensionrepo.manga.repository.MangaExtensionRepoRepository
++import eu.kanade.tachiyomi.extension.ExtensionArtifactPolicy
+ import tachiyomi.core.common.preference.getAndSet
+ 
+ class TrustMangaExtension(
+-    private val mangaExtensionRepoRepository: MangaExtensionRepoRepository,
+     private val preferences: SourcePreferences,
+ ) {
+ 
+-    suspend fun isTrusted(pkgInfo: PackageInfo, fingerprints: List<String>): Boolean {
+-        val trustedFingerprints = mangaExtensionRepoRepository.getAll().map { it.signingKeyFingerprint }.toHashSet()
+-        val key = "${pkgInfo.packageName}:${PackageInfoCompat.getLongVersionCode(pkgInfo)}:${fingerprints.last()}"
+-        return trustedFingerprints.any { fingerprints.contains(it) } || key in preferences.trustedExtensions().get()
+-    }
+-
+-    fun trust(pkgName: String, versionCode: Long, signatureHash: String) {
+-        preferences.trustedExtensions().getAndSet { exts ->
+-            // Remove previously trusted versions
+-            val removed = exts.filterNot { it.startsWith("$pkgName:") }.toMutableSet()
++    internal fun isTrusted(packageName: String, version: Long, signer: String?, digest: String?): Boolean =
++        ExtensionArtifactPolicy.approvalKey("manga", packageName, version, signer, digest)
++            ?.let { it in preferences.verifiedExtensionArtifacts().get() } == true
+ 
+-            removed.also { it += "$pkgName:$versionCode:$signatureHash" }
++    internal fun trust(packageName: String, version: Long, signer: String?, digest: String?): Boolean {
++        val key = ExtensionArtifactPolicy.approvalKey("manga", packageName, version, signer, digest) ?: return false
++        preferences.verifiedExtensionArtifacts().getAndSet { old ->
++            old.filterNot { it.startsWith("manga:$packageName:") }.toSet() + key
+         }
++        return true
+     }
+ 
+     fun revokeAll() {
++        preferences.verifiedExtensionArtifacts().getAndSet { old -> old.filterNot { it.startsWith("manga:") }.toSet() }
+         preferences.trustedExtensions().delete()
+     }
+ }
+diff --git a/app/src/main/java/eu/kanade/domain/source/service/SourcePreferences.kt b/app/src/main/java/eu/kanade/domain/source/service/SourcePreferences.kt
+index 64bda38..234d49c 100644
+--- a/app/src/main/java/eu/kanade/domain/source/service/SourcePreferences.kt
++++ b/app/src/main/java/eu/kanade/domain/source/service/SourcePreferences.kt
+@@ -48,6 +48,11 @@ class SourcePreferences(
+         emptySet(),
+     )
+ 
++    fun verifiedExtensionArtifacts() = preferenceStore.getStringSet(
++        Preference.appStateKey("verified_extension_artifacts_v1"),
++        emptySet(),
++    )
++
+     fun globalSearchFilterState() = preferenceStore.getBoolean(
+         Preference.appStateKey("has_filters_toggle_state"),
+         false,
+diff --git a/app/src/main/java/eu/kanade/presentation/browse/anime/AnimeExtensionsScreen.kt b/app/src/main/java/eu/kanade/presentation/browse/anime/AnimeExtensionsScreen.kt
+index 846150e..fe2f6d1 100644
+--- a/app/src/main/java/eu/kanade/presentation/browse/anime/AnimeExtensionsScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/browse/anime/AnimeExtensionsScreen.kt
+@@ -260,14 +260,16 @@ private fun AnimeExtensionContent(
+     }
+     if (trustState != null) {
+         ExtensionTrustDialog(
++            packageName = trustState!!.pkgName,
++            versionCode = trustState!!.versionCode,
++            signer = trustState!!.signatureHash,
++            digest = trustState!!.artifactSha256,
++            shared = trustState!!.isShared,
+             onClickConfirm = {
+                 onTrustExtension(trustState!!)
+                 trustState = null
+             },
+-            onClickDismiss = {
+-                onUninstallExtension(trustState!!)
+-                trustState = null
+-            },
++            onClickDismiss = { trustState = null },
+             onDismissRequest = {
+                 trustState = null
+             },
+diff --git a/app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt b/app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt
+index 55584f5..ec590b3 100644
+--- a/app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt
+@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.RowScope
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.outlined.Close
+ import androidx.compose.material.icons.outlined.GetApp
+@@ -255,14 +257,16 @@ private fun ExtensionContent(
+     }
+     if (trustState != null) {
+         ExtensionTrustDialog(
++            packageName = trustState!!.pkgName,
++            versionCode = trustState!!.versionCode,
++            signer = trustState!!.signatureHash,
++            digest = trustState!!.artifactSha256,
++            shared = trustState!!.isShared,
+             onClickConfirm = {
+                 onTrustExtension(trustState!!)
+                 trustState = null
+             },
+-            onClickDismiss = {
+-                onUninstallExtension(trustState!!)
+-                trustState = null
+-            },
++            onClickDismiss = { trustState = null },
+             onDismissRequest = {
+                 trustState = null
+             },
+@@ -520,6 +524,11 @@ fun ExtensionHeader(
+ 
+ @Composable
+ fun ExtensionTrustDialog(
++    packageName: String,
++    versionCode: Long,
++    signer: String,
++    digest: String?,
++    shared: Boolean,
+     onClickConfirm: () -> Unit,
+     onClickDismiss: () -> Unit,
+     onDismissRequest: () -> Unit,
+@@ -529,16 +538,25 @@ fun ExtensionTrustDialog(
+             Text(text = stringResource(MR.strings.untrusted_extension))
+         },
+         text = {
+-            Text(text = stringResource(MR.strings.untrusted_extension_message))
++            Column(Modifier.verticalScroll(rememberScrollState())) {
++                if (shared && digest != null) {
++                    Text("Extensions run with Nimivue’s access. Approve only after verifying the publisher and this APK.")
++                    Text("Package: $packageName · version $versionCode")
++                    Text("Signer SHA-256: $signer")
++                    Text("APK SHA-256: $digest")
++                } else {
++                    Text("This extension cannot be verified for execution. Its files and library data are retained. Install a verified compatible APK through Android from its trusted publisher.")
++                }
++            }
+         },
+         confirmButton = {
+-            TextButton(onClick = onClickConfirm) {
++            TextButton(onClick = onClickConfirm, enabled = shared && digest != null) {
+                 Text(text = stringResource(MR.strings.ext_trust))
+             }
+         },
+         dismissButton = {
+             TextButton(onClick = onClickDismiss) {
+-                Text(text = stringResource(MR.strings.ext_uninstall))
++                Text(text = "Not now")
+             }
+         },
+         onDismissRequest = onDismissRequest,
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/AnimeExtensionStoresScreen.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/AnimeExtensionStoresScreen.kt
+index 778c7ee..506ed38 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/AnimeExtensionStoresScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/AnimeExtensionStoresScreen.kt
+@@ -56,7 +56,7 @@ class AnimeExtensionStoresScreen(
+             is AnimeExtensionStoreDialog.Create -> {
+                 AnimeExtensionStoreCreateDialog(
+                     onDismissRequest = screenModel::dismissDialog,
+-                    onCreate = { screenModel.createRepo(it) },
++                    onCreate = screenModel::createRepo,
+                     storeIndexUrls = successState.stores.map { it.indexUrl }.toSet(),
+                     processing = dialog.processing,
+                     errorMessage = dialog.errorMessage,
+@@ -73,7 +73,7 @@ class AnimeExtensionStoresScreen(
+             is AnimeExtensionStoreDialog.Confirm -> {
+                 AnimeExtensionStoreConfirmDialog(
+                     onDismissRequest = screenModel::dismissDialog,
+-                    onCreate = { screenModel.createRepo(dialog.url) },
++                    onCreate = { screenModel.createRepo(dialog.url, it) },
+                     storeIndexUrl = dialog.url,
+                     storeAlreadyExists = dialog.alreadyExists,
+                     processing = dialog.processing,
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/AnimeExtensionStoresScreenModel.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/AnimeExtensionStoresScreenModel.kt
+index a48b4f0..8d7d6cf 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/AnimeExtensionStoresScreenModel.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/AnimeExtensionStoresScreenModel.kt
+@@ -55,7 +55,7 @@ class AnimeExtensionStoresScreenModel(
+      *
+      * @param baseUrl The baseUrl of the repo to create.
+      */
+-    fun createRepo(baseUrl: String) {
++    fun createRepo(baseUrl: String, reviewedFingerprint: String) {
+         screenModelScope.launchIO {
+             updateSuccessState {
+                 it.copy(
+@@ -66,7 +66,7 @@ class AnimeExtensionStoresScreenModel(
+                     },
+                 )
+             }
+-            addExtensionStore(baseUrl)
++            addExtensionStore(baseUrl, reviewedFingerprint)
+                 .onSuccess {
+                     extensionManager.findAvailableExtensions()
+                     dismissDialog()
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/MangaExtensionReposScreen.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/MangaExtensionReposScreen.kt
+index bd790cd..fb400cf 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/MangaExtensionReposScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/MangaExtensionReposScreen.kt
+@@ -57,7 +57,7 @@ class MangaExtensionReposScreen(
+             is RepoDialog.Create -> {
+                 ExtensionRepoCreateDialog(
+                     onDismissRequest = screenModel::dismissDialog,
+-                    onCreate = { screenModel.createRepo(it) },
++                    onCreate = screenModel::createRepo,
+                     repoUrls = successState.repos.map { it.baseUrl }.toImmutableSet(),
+                 )
+             }
+@@ -79,7 +79,7 @@ class MangaExtensionReposScreen(
+             is RepoDialog.Confirm -> {
+                 ExtensionRepoConfirmDialog(
+                     onDismissRequest = screenModel::dismissDialog,
+-                    onCreate = { screenModel.createRepo(dialog.url) },
++                    onCreate = { screenModel.createRepo(dialog.url, it) },
+                     repo = dialog.url,
+                 )
+             }
+@@ -89,6 +89,8 @@ class MangaExtensionReposScreen(
+             screenModel.events.collectLatest { event ->
+                 if (event is RepoEvent.LocalizedMessage) {
+                     context.toast(event.stringRes)
++                } else if (event is RepoEvent.FingerprintMismatch) {
++                    context.toast("Repository publisher fingerprint does not match")
+                 }
+             }
+         }
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/MangaExtensionReposScreenModel.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/MangaExtensionReposScreenModel.kt
+index e7ab8dd..5212d23 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/MangaExtensionReposScreenModel.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/MangaExtensionReposScreenModel.kt
+@@ -50,10 +50,11 @@ class MangaExtensionReposScreenModel(
+      *
+      * @param baseUrl The baseUrl of the repo to create.
+      */
+-    fun createRepo(baseUrl: String) {
++    fun createRepo(baseUrl: String, reviewedFingerprint: String) {
+         screenModelScope.launchIO {
+-            when (val result = createExtensionRepo.await(baseUrl)) {
++            when (val result = createExtensionRepo.await(baseUrl, reviewedFingerprint)) {
+                 CreateMangaExtensionRepo.Result.InvalidUrl -> _events.send(RepoEvent.InvalidUrl)
++                CreateMangaExtensionRepo.Result.FingerprintMismatch -> _events.send(RepoEvent.FingerprintMismatch)
+                 CreateMangaExtensionRepo.Result.RepoAlreadyExists -> _events.send(RepoEvent.RepoAlreadyExists)
+                 is CreateMangaExtensionRepo.Result.DuplicateFingerprint -> {
+                     showDialog(RepoDialog.Conflict(result.oldRepo, result.newRepo))
+@@ -118,6 +119,7 @@ class MangaExtensionReposScreenModel(
+ sealed class RepoEvent {
+     sealed class LocalizedMessage(val stringRes: StringResource) : RepoEvent()
+     data object InvalidUrl : LocalizedMessage(MR.strings.invalid_repo_name)
++    data object FingerprintMismatch : RepoEvent()
+     data object RepoAlreadyExists : LocalizedMessage(MR.strings.error_repo_exists)
+ }
+ 
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionReposDialogs.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionReposDialogs.kt
+index 5f5d750..95f3a2f 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionReposDialogs.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/ExtensionReposDialogs.kt
+@@ -27,10 +27,11 @@ import kotlin.time.Duration.Companion.seconds
+ @Composable
+ fun ExtensionRepoCreateDialog(
+     onDismissRequest: () -> Unit,
+-    onCreate: (String) -> Unit,
++    onCreate: (String, String) -> Unit,
+     repoUrls: ImmutableSet<String>,
+ ) {
+     var name by remember { mutableStateOf("") }
++    var fingerprint by remember { mutableStateOf("") }
+ 
+     val focusRequester = remember { FocusRequester() }
+     val nameAlreadyExists = remember(name) { repoUrls.contains(name) }
+@@ -39,9 +40,9 @@ fun ExtensionRepoCreateDialog(
+         onDismissRequest = onDismissRequest,
+         confirmButton = {
+             TextButton(
+-                enabled = name.isNotEmpty() && !nameAlreadyExists,
++                enabled = name.isNotEmpty() && fingerprint.isNotBlank(),
+                 onClick = {
+-                    onCreate(name)
++                    onCreate(name, fingerprint)
+                     onDismissRequest()
+                 },
+             ) {
+@@ -69,17 +70,18 @@ fun ExtensionRepoCreateDialog(
+                         Text(text = stringResource(MR.strings.label_add_repo_input))
+                     },
+                     supportingText = {
+-                        val msgRes = if (name.isNotEmpty() && nameAlreadyExists) {
+-                            MR.strings.error_repo_exists
+-                        } else {
+-                            MR.strings.information_required_plain
+-                        }
+-                        Text(text = stringResource(msgRes))
++                        Text(text = if (name.isNotEmpty() && nameAlreadyExists) "Re-verify existing repository" else stringResource(MR.strings.information_required_plain))
+                     },
+-                    isError = name.isNotEmpty() && nameAlreadyExists,
+                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                     singleLine = true,
+                 )
++                OutlinedTextField(
++                    value = fingerprint,
++                    onValueChange = { fingerprint = it },
++                    label = { Text("Verified publisher SHA-256") },
++                    supportingText = { Text("Obtain the fingerprint independently from the publisher.") },
++                    singleLine = true,
++                )
+             }
+         },
+     )
+@@ -157,23 +159,34 @@ fun ExtensionRepoConflictDialog(
+ @Composable
+ fun ExtensionRepoConfirmDialog(
+     onDismissRequest: () -> Unit,
+-    onCreate: () -> Unit,
++    onCreate: (String) -> Unit,
+     repo: String,
+ ) {
++    var fingerprint by remember { mutableStateOf("") }
+     AlertDialog(
+         onDismissRequest = onDismissRequest,
+         title = {
+             Text(text = stringResource(MR.strings.action_add_repo))
+         },
+         text = {
+-            Text(text = stringResource(MR.strings.add_repo_confirmation, repo))
++            Column {
++                Text(text = stringResource(MR.strings.add_repo_confirmation, repo))
++                OutlinedTextField(
++                    value = fingerprint,
++                    onValueChange = { fingerprint = it },
++                    label = { Text("Verified publisher SHA-256") },
++                    supportingText = { Text("Obtain the fingerprint independently from the publisher.") },
++                    singleLine = true,
++                )
++            }
+         },
+         confirmButton = {
+             TextButton(
+                 onClick = {
+-                    onCreate()
++                    onCreate(fingerprint)
+                     onDismissRequest()
+                 },
++                enabled = fingerprint.isNotBlank(),
+             ) {
+                 Text(text = stringResource(MR.strings.action_add))
+             }
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/anime/AnimeExtensionStoresDialogs.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/anime/AnimeExtensionStoresDialogs.kt
+index f744166..e460dfb 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/anime/AnimeExtensionStoresDialogs.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/components/anime/AnimeExtensionStoresDialogs.kt
+@@ -28,12 +28,13 @@ import kotlin.time.Duration.Companion.seconds
+ @Composable
+ fun AnimeExtensionStoreCreateDialog(
+     onDismissRequest: () -> Unit,
+-    onCreate: (String) -> Unit,
++    onCreate: (String, String) -> Unit,
+     storeIndexUrls: Set<String>,
+     processing: Boolean,
+     errorMessage: String?,
+ ) {
+     val state = rememberTextFieldState()
++    val fingerprint = rememberTextFieldState()
+     val storeAlreadyExists by remember(storeIndexUrls) {
+         derivedStateOf {
+             val indexUrl = state.text.toString()
+@@ -49,31 +50,35 @@ fun AnimeExtensionStoreCreateDialog(
+             Text(text = stringResource(MR.strings.extensionStoresScreen_addStore_title))
+         },
+         text = {
+-            OutlinedTextField(
+-                modifier = Modifier
+-                    .fillMaxWidth()
+-                    .focusRequester(focusRequester),
+-                state = state,
+-                label = {
+-                    Text(text = stringResource(MR.strings.extensionStoresScreen_addStoreInput_inputLabel))
+-                },
+-                supportingText = {
+-                    val msgRes = if (storeAlreadyExists) {
+-                        MR.strings.extensionStoresScreen_addStore_alreadyExists
+-                    } else {
+-                        MR.strings.information_required_plain
+-                    }
+-                    Text(text = errorMessage ?: stringResource(msgRes))
+-                },
+-                isError = errorMessage != null || storeAlreadyExists,
+-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+-                lineLimits = TextFieldLineLimits.SingleLine,
+-            )
++            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                OutlinedTextField(
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .focusRequester(focusRequester),
++                    state = state,
++                    label = {
++                        Text(text = stringResource(MR.strings.extensionStoresScreen_addStoreInput_inputLabel))
++                    },
++                    supportingText = {
++                        Text(text = errorMessage ?: if (storeAlreadyExists) "Re-verify existing repository" else stringResource(MR.strings.information_required_plain))
++                    },
++                    isError = errorMessage != null,
++                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
++                    lineLimits = TextFieldLineLimits.SingleLine,
++                )
++                OutlinedTextField(
++                    modifier = Modifier.fillMaxWidth(),
++                    state = fingerprint,
++                    label = { Text("Verified publisher SHA-256") },
++                    supportingText = { Text("Obtain the fingerprint independently from the publisher. Existing repositories can be re-verified.") },
++                    lineLimits = TextFieldLineLimits.SingleLine,
++                )
++            }
+         },
+         confirmButton = {
+             TextButton(
+-                onClick = { onCreate(state.text.toString()) },
+-                enabled = !processing && state.text.isNotEmpty() && !storeAlreadyExists,
++                onClick = { onCreate(state.text.toString(), fingerprint.text.toString()) },
++                enabled = !processing && state.text.isNotEmpty() && fingerprint.text.isNotBlank(),
+             ) {
+                 Text(
+                     text = stringResource(
+@@ -134,13 +139,14 @@ fun AnimeExtensionStoreDeleteDialog(
+ @Composable
+ fun AnimeExtensionStoreConfirmDialog(
+     onDismissRequest: () -> Unit,
+-    onCreate: () -> Unit,
++    onCreate: (String) -> Unit,
+     storeIndexUrl: String,
+     storeAlreadyExists: Boolean,
+     processing: Boolean,
+     errorMessage: String?,
+ ) {
+     val state = rememberTextFieldState(initialText = storeIndexUrl)
++    val fingerprint = rememberTextFieldState()
+     AlertDialog(
+         onDismissRequest = onDismissRequest,
+         title = {
+@@ -155,9 +161,7 @@ fun AnimeExtensionStoreConfirmDialog(
+                     readOnly = true,
+                     supportingText = when {
+                         storeAlreadyExists -> {
+-                            {
+-                                Text(text = stringResource(MR.strings.extensionStoresScreen_addStore_alreadyExists))
+-                            }
++                            { Text("Re-verify existing repository") }
+                         }
+                         errorMessage != null -> {
+                             {
+@@ -166,12 +170,19 @@ fun AnimeExtensionStoreConfirmDialog(
+                         }
+                         else -> null
+                     },
+-                    isError = errorMessage != null || storeAlreadyExists,
++                    isError = errorMessage != null,
++                )
++                OutlinedTextField(
++                    modifier = Modifier.fillMaxWidth(),
++                    state = fingerprint,
++                    label = { Text("Verified publisher SHA-256") },
++                    supportingText = { Text("Obtain the fingerprint independently from the publisher.") },
++                    lineLimits = TextFieldLineLimits.SingleLine,
+                 )
+             }
+         },
+         confirmButton = {
+-            TextButton(onClick = onCreate, enabled = !storeAlreadyExists && !processing) {
++            TextButton(onClick = { onCreate(fingerprint.text.toString()) }, enabled = !processing && fingerprint.text.isNotBlank()) {
+                 Text(
+                     text = stringResource(
+                         resource = if (processing) {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArtifactIdentity.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArtifactIdentity.kt
+new file mode 100644
+index 0000000..8602c58
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArtifactIdentity.kt
+@@ -0,0 +1,38 @@
++package eu.kanade.tachiyomi.extension
++
++import android.content.pm.PackageInfo
++import androidx.core.content.pm.PackageInfoCompat
++import java.io.File
++import java.security.MessageDigest
++
++internal data class ExtensionArtifactIdentity(val signer: String, val digest: String)
++
++internal fun File.extensionDigest(): String {
++    check(ExtensionArtifactPolicy.validSize(length()))
++    val md = MessageDigest.getInstance("SHA-256")
++    inputStream().buffered().use { input ->
++        val buffer = ByteArray(64 * 1024)
++        var total = 0L
++        while (true) {
++            val count = input.read(buffer)
++            if (count < 0) break
++            total += count
++            check(ExtensionArtifactPolicy.validSize(total))
++            md.update(buffer, 0, count)
++        }
++        check(total == length())
++    }
++    return md.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
++}
++
++/** Only Android-installed, single-APK extensions can receive an execution approval. */
++internal fun PackageInfo.extensionArtifactIdentity(shared: Boolean): ExtensionArtifactIdentity? {
++    if (!shared || PackageInfoCompat.getLongVersionCode(this) <= 0) return null
++    val app = applicationInfo ?: return null
++    if (!app.splitSourceDirs.isNullOrEmpty()) return null
++    val signing = extensionArchiveSigners()
++    val signer = signing.current.singleOrNull() ?: return null
++    if (signer !in signing.history) return null
++    val file = app.sourceDir?.let(::File) ?: return null
++    return runCatching { ExtensionArtifactIdentity(signer, file.extensionDigest()) }.getOrNull()
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArtifactPolicy.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArtifactPolicy.kt
+new file mode 100644
+index 0000000..7578a1c
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionArtifactPolicy.kt
+@@ -0,0 +1,30 @@
++package eu.kanade.tachiyomi.extension
++
++internal object ExtensionArtifactPolicy {
++    const val MAX_APK_BYTES = 64L * 1024 * 1024
++
++    fun approvalKey(
++        kind: String,
++        packageName: String,
++        version: Long,
++        signer: String?,
++        digest: String?,
++    ): String? {
++        if (
++            kind !in setOf("anime", "manga") || version <= 0 ||
++            !packageName.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))
++        ) return null
++        val fingerprint = ExtensionInstallSecurityPolicy.normalizeFingerprint(signer) ?: return null
++        val sha = ExtensionInstallSecurityPolicy.normalizeFingerprint(digest) ?: return null
++        return "$kind:$packageName:$version:$fingerprint:$sha"
++    }
++
++    fun matchesExpectedDigest(expected: String?, actual: String): Boolean {
++        val digest = ExtensionInstallSecurityPolicy.normalizeFingerprint(actual) ?: return false
++        // Older catalogs publish signed APKs without a digest. These still require
++        // explicit approval of the exact installed artifact before code executes.
++        return expected == null || ExtensionInstallSecurityPolicy.normalizeFingerprint(expected) == digest
++    }
++
++    fun validSize(size: Long): Boolean = size in 1..MAX_APK_BYTES
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt
+index 5e469da..fc90c3e 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt
+@@ -240,8 +240,25 @@ class AnimeExtensionManager(
+      *
+      * @param extension The anime extension to be installed.
+      */
++    // Available catalog rows use a source-specific UI identifier. Resolve it
++    // against the current catalog; never treat the UI identifier as an APK package.
++    private fun canonicalAvailable(extension: AnimeExtension.Available): AnimeExtension.Available? {
++        val catalog = availableExtensionsMapFlow.value
++        val candidate = catalog[extension.pkgName] ?: catalog[extension.pkgName.substringBeforeLast("-")]
++        return candidate?.takeIf { current ->
++            current.versionCode == extension.versionCode &&
++                current.store.indexUrl == extension.store.indexUrl &&
++                current.store.signingKey == extension.store.signingKey &&
++                current.apkUrl == extension.apkUrl &&
++                current.apkSha256 == extension.apkSha256 &&
++                (current.pkgName == extension.pkgName ||
++                    current.sources.any { source -> extension.pkgName == "${current.pkgName}-${source.id}" })
++        }
++    }
++
+     fun installExtension(extension: AnimeExtension.Available): Flow<InstallStep> {
+-        return installer.downloadAndInstall(extension.apkUrl, extension)
++        val canonical = canonicalAvailable(extension) ?: return emptyFlow()
++        return installer.downloadAndInstall(canonical.apkUrl, canonical)
+     }
+ 
+     /**
+@@ -257,7 +274,12 @@ class AnimeExtensionManager(
+     }
+ 
+     fun cancelInstallUpdateExtension(extension: AnimeExtension) {
+-        installer.cancelInstall(extension.pkgName)
++        val packageName = if (extension is AnimeExtension.Available) {
++            canonicalAvailable(extension)?.pkgName ?: return
++        } else {
++            extension.pkgName
++        }
++        installer.cancelInstall(packageName)
+     }
+ 
+     /**
+@@ -289,15 +311,18 @@ class AnimeExtensionManager(
+      * @param extension the extension to trust
+      */
+     suspend fun trust(extension: AnimeExtension.Untrusted) {
+-        untrustedExtensionsMapFlow.value[extension.pkgName] ?: return
+-
+-        trustExtension.trust(extension.pkgName, extension.versionCode, extension.signatureHash)
+-
+-        untrustedExtensionsMapFlow.value -= extension.pkgName
+-
+-        AnimeExtensionLoader.loadExtensionFromPkgName(context, extension.pkgName)
+-            .let { it as? AnimeLoadResult.Success }
+-            ?.let { registerNewExtension(it.extension) }
++        if (untrustedExtensionsMapFlow.value[extension.pkgName] != extension || !extension.isShared) return
++        if (!trustExtension.trust(extension.pkgName, extension.versionCode, extension.signatureHash, extension.artifactSha256)) return
++
++        // Re-read and re-hash the installed artifact before executing any code.
++        when (val result = AnimeExtensionLoader.loadExtensionFromPkgName(context, extension.pkgName)) {
++            is AnimeLoadResult.Success -> {
++                untrustedExtensionsMapFlow.value -= extension.pkgName
++                registerNewExtension(result.extension)
++            }
++            is AnimeLoadResult.Untrusted -> untrustedExtensionsMapFlow.value += result.extension
++            AnimeLoadResult.Error -> Unit
++        }
+     }
+ 
+     /**
+@@ -352,7 +377,7 @@ class AnimeExtensionManager(
+         }
+ 
+         override fun onPackageUninstalled(pkgName: String) {
+-            AnimeExtensionLoader.uninstallPrivateExtension(context, pkgName)
++            // Preserve any legacy private extension file for user-directed migration.
+             unregisterAnimeExtension(pkgName)
+             updatePendingUpdatesCount()
+         }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt
+index 46f7723..7504df4 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt
+@@ -12,11 +12,13 @@ import androidx.core.content.getSystemService
+ import androidx.core.content.pm.PackageInfoCompat
+ import androidx.core.net.toUri
+ import eu.kanade.domain.base.BasePreferences
++import eu.kanade.tachiyomi.extension.ExtensionArtifactPolicy
+ import eu.kanade.tachiyomi.extension.ExtensionInstallSecurityPolicy
+ import eu.kanade.tachiyomi.extension.InstallStep
+ import eu.kanade.tachiyomi.extension.anime.installer.InstallerAnime
+ import eu.kanade.tachiyomi.extension.anime.model.AnimeExtension
+ import eu.kanade.tachiyomi.extension.extensionArchiveSigners
++import eu.kanade.tachiyomi.extension.extensionDigest
+ import eu.kanade.tachiyomi.extension.installedExtensionSigner
+ import eu.kanade.tachiyomi.util.storage.getUriCompat
+ import eu.kanade.tachiyomi.util.system.isPackageInstalled
+@@ -145,7 +147,13 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+             // Get the current download status
+             val downloadStatus = downloadManager.query(query).use { cursor ->
+                 if (cursor.moveToFirst()) {
+-                    cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
++                    val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
++                    val received = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
++                    if (total > ExtensionArtifactPolicy.MAX_APK_BYTES || received > ExtensionArtifactPolicy.MAX_APK_BYTES) {
++                        DownloadManager.STATUS_FAILED
++                    } else {
++                        cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
++                    }
+                 } else {
+                     DownloadManager.STATUS_FAILED
+                 }
+@@ -265,7 +273,22 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+                 val file = File.createTempFile("extension-", ".apk", context.cacheDir)
+                 stagedFile = file
+                 val input = checkNotNull(context.contentResolver.openInputStream(uri))
+-                input.use { source -> file.outputStream().use { source.copyTo(it) } }
++                input.use { source ->
++                    file.outputStream().use { output ->
++                        val buffer = ByteArray(64 * 1024)
++                        var total = 0L
++                        while (true) {
++                            val count = source.read(buffer)
++                            if (count < 0) break
++                            total += count
++                            check(ExtensionArtifactPolicy.validSize(total))
++                            output.write(buffer, 0, count)
++                        }
++                        check(ExtensionArtifactPolicy.validSize(total))
++                    }
++                }
++                val digest = file.extensionDigest()
++                check(ExtensionArtifactPolicy.matchesExpectedDigest(extension.apkSha256, digest))
+                 val flags = PackageManager.GET_CONFIGURATIONS or
+                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                         PackageManager.GET_SIGNING_CERTIFICATES
+@@ -303,6 +326,7 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+             // The user may have cancelled or replaced this download while staging.
+             if (activeDownloads[expectedPackage] != id) return
+             val file = checkNotNull(stagedFile)
++            check(file.setReadOnly())
+             stagedApks[id] = file
+             installApk(id, file.getUriCompat(context))
+             stagedFile = null
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionLoader.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionLoader.kt
+index aaeec13..b58f9a4 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionLoader.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionLoader.kt
+@@ -14,12 +14,13 @@ import eu.kanade.tachiyomi.animesource.AnimeSource
+ import eu.kanade.tachiyomi.animesource.AnimeSourceFactory
+ import eu.kanade.tachiyomi.extension.anime.model.AnimeExtension
+ import eu.kanade.tachiyomi.extension.anime.model.AnimeLoadResult
+-import eu.kanade.tachiyomi.util.lang.Hash
++import eu.kanade.tachiyomi.extension.extensionArtifactIdentity
+ import eu.kanade.tachiyomi.util.system.ChildFirstPathClassLoader
+ import kotlinx.coroutines.async
+ import kotlinx.coroutines.awaitAll
+ import kotlinx.coroutines.runBlocking
+ import logcat.LogPriority
++import tachiyomi.core.common.util.lang.withIOContext
+ import tachiyomi.core.common.util.system.logcat
+ import uy.kohesive.injekt.injectLazy
+ import java.io.File
+@@ -217,20 +218,19 @@ internal object AnimeExtensionLoader {
+             return AnimeLoadResult.Error
+         }
+ 
+-        val signatures = getSignatures(pkgInfo)
+-        if (signatures.isNullOrEmpty()) {
+-            logcat(LogPriority.WARN) { "Package $pkgName isn't signed" }
+-            return AnimeLoadResult.Error
+-        } else if (!trustExtension.isTrusted(pkgInfo, signatures)) {
++        val artifact = withIOContext { pkgInfo.extensionArtifactIdentity(extensionInfo.isShared) }
++        if (artifact == null || !trustExtension.isTrusted(pkgName, versionCode, artifact.signer, artifact.digest)) {
+             val extension = AnimeExtension.Untrusted(
+                 extName,
+                 pkgName,
+                 versionName,
+                 versionCode,
+                 libVersion,
+-                signatures.last(),
++                artifact?.signer.orEmpty(),
++                artifactSha256 = artifact?.digest,
++                isShared = extensionInfo.isShared,
+             )
+-            logcat(LogPriority.WARN, message = { "Extension $pkgName isn't trusted" })
++            logcat(LogPriority.WARN) { "Extension $pkgName requires artifact review" }
+             return AnimeLoadResult.Untrusted(extension)
+         }
+ 
+@@ -324,19 +324,7 @@ internal object AnimeExtensionLoader {
+      * @param private extension installed to data directory
+      */
+     private fun selectExtensionPackage(shared: AnimeExtensionInfo?, private: AnimeExtensionInfo?): AnimeExtensionInfo? {
+-        when {
+-            private == null && shared != null -> return shared
+-            shared == null && private != null -> return private
+-            shared == null && private == null -> return null
+-        }
+-
+-        return if (PackageInfoCompat.getLongVersionCode(shared!!.packageInfo) >=
+-            PackageInfoCompat.getLongVersionCode(private!!.packageInfo)
+-        ) {
+-            shared
+-        } else {
+-            private
+-        }
++        return shared ?: private
+     }
+ 
+     /**
+@@ -348,28 +336,6 @@ internal object AnimeExtensionLoader {
+         return pkgInfo.reqFeatures.orEmpty().any { it.name == EXTENSION_FEATURE }
+     }
+ 
+-    /**
+-     * Returns the signatures of the package or null if it's not signed.
+-     *
+-     * @param pkgInfo The package info of the application.
+-     * @return List SHA256 digest of the signatures
+-     */
+-    private fun getSignatures(pkgInfo: PackageInfo): List<String>? {
+-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+-            val signingInfo = pkgInfo.signingInfo!!
+-            if (signingInfo.hasMultipleSigners()) {
+-                signingInfo.apkContentsSigners
+-            } else {
+-                signingInfo.signingCertificateHistory
+-            }
+-        } else {
+-            @Suppress("DEPRECATION")
+-            pkgInfo.signatures
+-        }
+-            ?.map { Hash.sha256(it.toByteArray()) }
+-            ?.toList()
+-    }
+-
+     /**
+      * On Android 13+ the ApplicationInfo generated by getPackageArchiveInfo doesn't
+      * have sourceDir which breaks assets loading (used for getting icon here).
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt
+index 9eb3087..24af3d0 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt
+@@ -235,8 +235,24 @@ class MangaExtensionManager(
+      *
+      * @param extension The extension to be installed.
+      */
++    // Available catalog rows use a source-specific UI identifier. Resolve it
++    // against the current catalog; never treat the UI identifier as an APK package.
++    private fun canonicalAvailable(extension: MangaExtension.Available): MangaExtension.Available? {
++        val catalog = availableExtensionsMapFlow.value
++        val candidate = catalog[extension.pkgName] ?: catalog[extension.pkgName.substringBeforeLast("-")]
++        return candidate?.takeIf { current ->
++            current.versionCode == extension.versionCode &&
++                current.repoUrl == extension.repoUrl &&
++                current.apkName == extension.apkName &&
++                current.apkSha256 == extension.apkSha256 &&
++                (current.pkgName == extension.pkgName ||
++                    current.sources.any { source -> extension.pkgName == "${current.pkgName}-${source.id}" })
++        }
++    }
++
+     fun installExtension(extension: MangaExtension.Available): Flow<InstallStep> {
+-        return installer.downloadAndInstall(api.getApkUrl(extension), extension)
++        val canonical = canonicalAvailable(extension) ?: return emptyFlow()
++        return installer.downloadAndInstall(api.getApkUrl(canonical), canonical)
+     }
+ 
+     /**
+@@ -252,7 +268,12 @@ class MangaExtensionManager(
+     }
+ 
+     fun cancelInstallUpdateExtension(extension: MangaExtension) {
+-        installer.cancelInstall(extension.pkgName)
++        val packageName = if (extension is MangaExtension.Available) {
++            canonicalAvailable(extension)?.pkgName ?: return
++        } else {
++            extension.pkgName
++        }
++        installer.cancelInstall(packageName)
+     }
+ 
+     /**
+@@ -284,15 +305,18 @@ class MangaExtensionManager(
+      * @param extension the extension to trust
+      */
+     suspend fun trust(extension: MangaExtension.Untrusted) {
+-        untrustedExtensionsMapFlow.value[extension.pkgName] ?: return
+-
+-        trustExtension.trust(extension.pkgName, extension.versionCode, extension.signatureHash)
+-
+-        untrustedExtensionsMapFlow.value -= extension.pkgName
+-
+-        MangaExtensionLoader.loadMangaExtensionFromPkgName(context, extension.pkgName)
+-            .let { it as? MangaLoadResult.Success }
+-            ?.let { registerNewExtension(it.extension) }
++        if (untrustedExtensionsMapFlow.value[extension.pkgName] != extension || !extension.isShared) return
++        if (!trustExtension.trust(extension.pkgName, extension.versionCode, extension.signatureHash, extension.artifactSha256)) return
++
++        // Re-read and re-hash the installed artifact before executing any code.
++        when (val result = MangaExtensionLoader.loadMangaExtensionFromPkgName(context, extension.pkgName)) {
++            is MangaLoadResult.Success -> {
++                untrustedExtensionsMapFlow.value -= extension.pkgName
++                registerNewExtension(result.extension)
++            }
++            is MangaLoadResult.Untrusted -> untrustedExtensionsMapFlow.value += result.extension
++            MangaLoadResult.Error -> Unit
++        }
+     }
+ 
+     /**
+@@ -347,7 +371,7 @@ class MangaExtensionManager(
+         }
+ 
+         override fun onPackageUninstalled(pkgName: String) {
+-            MangaExtensionLoader.uninstallPrivateExtension(context, pkgName)
++            // Preserve any legacy private extension file for user-directed migration.
+             unregisterExtension(pkgName)
+             updatePendingUpdatesCount()
+         }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/api/MangaExtensionApi.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/api/MangaExtensionApi.kt
+index 25842fa..75c4581 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/api/MangaExtensionApi.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/api/MangaExtensionApi.kt
+@@ -137,6 +137,7 @@ internal class MangaExtensionApi {
+                     apkName = it.apk,
+                     iconUrl = "$repoUrl/icon/${it.pkg}.png",
+                     repoUrl = repoUrl,
++                    apkSha256 = it.sha256,
+                 )
+             }
+     }
+@@ -160,6 +161,7 @@ private data class ExtensionJsonObject(
+     val version: String,
+     val nsfw: Int,
+     val sources: List<ExtensionSourceJsonObject>?,
++    val sha256: String? = null,
+ )
+ 
+ @Serializable
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/model/MangaExtension.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/model/MangaExtension.kt
+index 565e802..b2da420 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/model/MangaExtension.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/model/MangaExtension.kt
+@@ -43,6 +43,7 @@ sealed class MangaExtension {
+         val apkName: String,
+         val iconUrl: String,
+         val repoUrl: String,
++        val apkSha256: String? = null,
+     ) : MangaExtension() {
+ 
+         data class MangaSource(
+@@ -68,6 +69,8 @@ sealed class MangaExtension {
+         override val versionCode: Long,
+         override val libVersion: Double,
+         val signatureHash: String,
++        val artifactSha256: String? = null,
++        val isShared: Boolean = true,
+         override val lang: String? = null,
+         override val isNsfw: Boolean = false,
+     ) : MangaExtension()
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
+index 27fc99d..30c609a 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
+@@ -12,9 +12,11 @@ import androidx.core.content.getSystemService
+ import androidx.core.content.pm.PackageInfoCompat
+ import androidx.core.net.toUri
+ import eu.kanade.domain.base.BasePreferences
++import eu.kanade.tachiyomi.extension.ExtensionArtifactPolicy
+ import eu.kanade.tachiyomi.extension.ExtensionInstallSecurityPolicy
+ import eu.kanade.tachiyomi.extension.InstallStep
+ import eu.kanade.tachiyomi.extension.extensionArchiveSigners
++import eu.kanade.tachiyomi.extension.extensionDigest
+ import eu.kanade.tachiyomi.extension.installedExtensionSigner
+ import eu.kanade.tachiyomi.extension.manga.installer.InstallerManga
+ import eu.kanade.tachiyomi.extension.manga.model.MangaExtension
+@@ -145,7 +147,13 @@ internal class MangaExtensionInstaller(private val context: Context) {
+             // Get the current download status
+             val downloadStatus = downloadManager.query(query).use { cursor ->
+                 if (cursor.moveToFirst()) {
+-                    cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
++                    val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
++                    val received = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
++                    if (total > ExtensionArtifactPolicy.MAX_APK_BYTES || received > ExtensionArtifactPolicy.MAX_APK_BYTES) {
++                        DownloadManager.STATUS_FAILED
++                    } else {
++                        cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
++                    }
+                 } else {
+                     DownloadManager.STATUS_FAILED
+                 }
+@@ -265,7 +273,22 @@ internal class MangaExtensionInstaller(private val context: Context) {
+                 val file = File.createTempFile("extension-", ".apk", context.cacheDir)
+                 stagedFile = file
+                 val input = checkNotNull(context.contentResolver.openInputStream(uri))
+-                input.use { source -> file.outputStream().use { source.copyTo(it) } }
++                input.use { source ->
++                    file.outputStream().use { output ->
++                        val buffer = ByteArray(64 * 1024)
++                        var total = 0L
++                        while (true) {
++                            val count = source.read(buffer)
++                            if (count < 0) break
++                            total += count
++                            check(ExtensionArtifactPolicy.validSize(total))
++                            output.write(buffer, 0, count)
++                        }
++                        check(ExtensionArtifactPolicy.validSize(total))
++                    }
++                }
++                val digest = file.extensionDigest()
++                check(ExtensionArtifactPolicy.matchesExpectedDigest(extension.apkSha256, digest))
+                 val flags = PackageManager.GET_CONFIGURATIONS or
+                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                         PackageManager.GET_SIGNING_CERTIFICATES
+@@ -300,6 +323,7 @@ internal class MangaExtensionInstaller(private val context: Context) {
+             // The user may have cancelled or replaced this download while staging.
+             if (activeDownloads[expectedPackage] != id) return
+             val file = checkNotNull(stagedFile)
++            check(file.setReadOnly())
+             stagedApks[id] = file
+             installApk(id, file.getUriCompat(context))
+             stagedFile = null
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionLoader.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionLoader.kt
+index 138deb7..5a2d66a 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionLoader.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionLoader.kt
+@@ -10,17 +10,18 @@ import androidx.core.content.pm.PackageInfoCompat
+ import dalvik.system.PathClassLoader
+ import eu.kanade.domain.extension.manga.interactor.TrustMangaExtension
+ import eu.kanade.domain.source.service.SourcePreferences
++import eu.kanade.tachiyomi.extension.extensionArtifactIdentity
+ import eu.kanade.tachiyomi.extension.manga.model.MangaExtension
+ import eu.kanade.tachiyomi.extension.manga.model.MangaLoadResult
+ import eu.kanade.tachiyomi.source.CatalogueSource
+ import eu.kanade.tachiyomi.source.MangaSource
+ import eu.kanade.tachiyomi.source.SourceFactory
+-import eu.kanade.tachiyomi.util.lang.Hash
+ import eu.kanade.tachiyomi.util.system.ChildFirstPathClassLoader
+ import kotlinx.coroutines.async
+ import kotlinx.coroutines.awaitAll
+ import kotlinx.coroutines.runBlocking
+ import logcat.LogPriority
++import tachiyomi.core.common.util.lang.withIOContext
+ import tachiyomi.core.common.util.system.logcat
+ import uy.kohesive.injekt.injectLazy
+ import java.io.File
+@@ -35,9 +36,8 @@ import java.io.File
+  * running app, so this extension can only be used by the running app and not shared
+  * with other apps.
+  *
+- * When both kinds of extensions are installed with a same package name, shared
+- * extension will be used unless the version codes are different. In that case the
+- * one with higher version code will be used.
++ * When both kinds exist, the Android-installed extension takes priority. Legacy
++ * private files are retained but never executed.
+  */
+ @SuppressLint("PackageManagerGetSignatures")
+ internal object MangaExtensionLoader {
+@@ -218,20 +218,19 @@ internal object MangaExtensionLoader {
+             return MangaLoadResult.Error
+         }
+ 
+-        val signatures = getSignatures(pkgInfo)
+-        if (signatures.isNullOrEmpty()) {
+-            logcat(LogPriority.WARN) { "Package $pkgName isn't signed" }
+-            return MangaLoadResult.Error
+-        } else if (!trustExtension.isTrusted(pkgInfo, signatures)) {
++        val artifact = withIOContext { pkgInfo.extensionArtifactIdentity(extensionInfo.isShared) }
++        if (artifact == null || !trustExtension.isTrusted(pkgName, versionCode, artifact.signer, artifact.digest)) {
+             val extension = MangaExtension.Untrusted(
+                 extName,
+                 pkgName,
+                 versionName,
+                 versionCode,
+                 libVersion,
+-                signatures.last(),
++                artifact?.signer.orEmpty(),
++                artifactSha256 = artifact?.digest,
++                isShared = extensionInfo.isShared,
+             )
+-            logcat(LogPriority.WARN) { "Extension $pkgName isn't trusted" }
++            logcat(LogPriority.WARN) { "Extension $pkgName requires artifact review" }
+             return MangaLoadResult.Untrusted(extension)
+         }
+ 
+@@ -323,19 +322,7 @@ internal object MangaExtensionLoader {
+      * @param private extension installed to data directory
+      */
+     private fun selectExtensionPackage(shared: MangaExtensionInfo?, private: MangaExtensionInfo?): MangaExtensionInfo? {
+-        when {
+-            private == null && shared != null -> return shared
+-            shared == null && private != null -> return private
+-            shared == null && private == null -> return null
+-        }
+-
+-        return if (PackageInfoCompat.getLongVersionCode(shared!!.packageInfo) >=
+-            PackageInfoCompat.getLongVersionCode(private!!.packageInfo)
+-        ) {
+-            shared
+-        } else {
+-            private
+-        }
++        return shared ?: private
+     }
+ 
+     /**
+@@ -347,28 +334,6 @@ internal object MangaExtensionLoader {
+         return pkgInfo.reqFeatures.orEmpty().any { it.name == EXTENSION_FEATURE }
+     }
+ 
+-    /**
+-     * Returns the signatures of the package or null if it's not signed.
+-     *
+-     * @param pkgInfo The package info of the application.
+-     * @return List SHA256 digest of the signatures
+-     */
+-    private fun getSignatures(pkgInfo: PackageInfo): List<String>? {
+-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+-            val signingInfo = pkgInfo.signingInfo!!
+-            if (signingInfo.hasMultipleSigners()) {
+-                signingInfo.apkContentsSigners
+-            } else {
+-                signingInfo.signingCertificateHistory
+-            }
+-        } else {
+-            @Suppress("DEPRECATION")
+-            pkgInfo.signatures
+-        }
+-            ?.map { Hash.sha256(it.toByteArray()) }
+-            ?.toList()
+-    }
+-
+     /**
+      * On Android 13+ the ApplicationInfo generated by getPackageArchiveInfo doesn't
+      * have sourceDir which breaks assets loading (used for getting icon here).
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionArtifactPolicyTest.kt b/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionArtifactPolicyTest.kt
+new file mode 100644
+index 0000000..3c1d16c
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionArtifactPolicyTest.kt
+@@ -0,0 +1,66 @@
++package eu.kanade.tachiyomi.extension
++
++import mihon.domain.extensionrepo.model.RepositoryFingerprintPolicy
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertNotEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class ExtensionArtifactPolicyTest {
++
++    private val signer = "a".repeat(64)
++    private val digest = "b".repeat(64)
++    private val other = "c".repeat(64)
++
++    @Test
++    fun consentIsBoundToTheExactArtifact() {
++        val approved = ExtensionArtifactPolicy.approvalKey("anime", "example.extension", 42, signer, digest)
++        assertEquals("anime:example.extension:42:$signer:$digest", approved)
++        assertNotEquals(approved, ExtensionArtifactPolicy.approvalKey("manga", "example.extension", 42, signer, digest))
++        assertNotEquals(approved, ExtensionArtifactPolicy.approvalKey("anime", "example.other", 42, signer, digest))
++        assertNotEquals(approved, ExtensionArtifactPolicy.approvalKey("anime", "example.extension", 43, signer, digest))
++        assertNotEquals(approved, ExtensionArtifactPolicy.approvalKey("anime", "example.extension", 42, other, digest))
++        assertNotEquals(approved, ExtensionArtifactPolicy.approvalKey("anime", "example.extension", 42, signer, other))
++    }
++
++    @Test
++    fun invalidOrUnverifiableArtifactsCannotBeApproved() {
++        assertNull(ExtensionArtifactPolicy.approvalKey("anime", "example.extension", 42, signer, null))
++        assertNull(ExtensionArtifactPolicy.approvalKey("anime", "example.extension", 42, null, digest))
++        assertNull(ExtensionArtifactPolicy.approvalKey("anime", "example.extension-123", 42, signer, digest))
++        assertNull(ExtensionArtifactPolicy.approvalKey("anime", "example.extension", 0, signer, digest))
++    }
++
++    @Test
++    fun digestIsEnforcedWhenCatalogProvidesIt() {
++        assertTrue(ExtensionArtifactPolicy.matchesExpectedDigest(digest.uppercase(), digest))
++        assertTrue(ExtensionArtifactPolicy.matchesExpectedDigest(null, digest))
++        assertFalse(ExtensionArtifactPolicy.matchesExpectedDigest(other, digest))
++        assertFalse(ExtensionArtifactPolicy.matchesExpectedDigest("invalid", digest))
++        assertFalse(ExtensionArtifactPolicy.matchesExpectedDigest(null, "invalid"))
++    }
++
++    @Test
++    fun apkSizeMustBePositiveAndBounded() {
++        assertFalse(ExtensionArtifactPolicy.validSize(0))
++        assertTrue(ExtensionArtifactPolicy.validSize(1))
++        assertTrue(ExtensionArtifactPolicy.validSize(ExtensionArtifactPolicy.MAX_APK_BYTES))
++        assertFalse(ExtensionArtifactPolicy.validSize(ExtensionArtifactPolicy.MAX_APK_BYTES + 1))
++    }
++
++    @Test
++    fun repositoryEnrollmentRequiresMatchingIndependentFingerprint() {
++        assertEquals(signer, RepositoryFingerprintPolicy.reviewed(signer.uppercase(), signer))
++        assertNull(RepositoryFingerprintPolicy.reviewed(null, signer))
++        assertNull(RepositoryFingerprintPolicy.reviewed(other, signer))
++    }
++
++    @Test
++    fun repositoryRefreshCannotEnrollOrRotatePins() {
++        assertTrue(RepositoryFingerprintPolicy.unchanged(signer, signer.uppercase()))
++        assertFalse(RepositoryFingerprintPolicy.unchanged(signer, other))
++        assertFalse(RepositoryFingerprintPolicy.unchanged("NO_SIGNING_KEY", signer))
++    }
++}
+diff --git a/data/src/main/java/mihon/data/extension/anime/model/NetworkAnimeExtensionStore.kt b/data/src/main/java/mihon/data/extension/anime/model/NetworkAnimeExtensionStore.kt
+index 64b99b9..3d609d6 100644
+--- a/data/src/main/java/mihon/data/extension/anime/model/NetworkAnimeExtensionStore.kt
++++ b/data/src/main/java/mihon/data/extension/anime/model/NetworkAnimeExtensionStore.kt
+@@ -43,6 +43,7 @@ data class NetworkAnimeExtensionStore(
+     data class Resources(
+         @ProtoNumber(1) val apkUrl: String,
+         @ProtoNumber(2) val iconUrl: String,
++        @ProtoNumber(3) val sha256: String? = null,
+     )
+ 
+     @Serializable
+@@ -115,6 +116,7 @@ fun NetworkAnimeExtensionStore.ExtensionList.toAvailableExtensions(
+                 )
+             },
+             store = store,
++            apkSha256 = extension.resources.sha256,
+         )
+     }
+ }
+diff --git a/data/src/main/java/mihon/data/extension/anime/model/NetworkLegacyAnimeExtension.kt b/data/src/main/java/mihon/data/extension/anime/model/NetworkLegacyAnimeExtension.kt
+index 1bd0ce2..7710912 100644
+--- a/data/src/main/java/mihon/data/extension/anime/model/NetworkLegacyAnimeExtension.kt
++++ b/data/src/main/java/mihon/data/extension/anime/model/NetworkLegacyAnimeExtension.kt
+@@ -16,6 +16,7 @@ data class NetworkLegacyAnimeExtension(
+     val version: String,
+     val nsfw: Int,
+     val sources: List<Source>?,
++    val sha256: String? = null,
+ ) {
+     @Serializable
+     data class Source(
+@@ -57,6 +58,7 @@ data class NetworkLegacyAnimeExtension(
+                 }
+             },
+             store = store,
++            apkSha256 = sha256,
+         )
+     }
+ }
+diff --git a/data/src/main/java/mihon/data/extension/anime/repository/AnimeExtensionStoreRepositoryImpl.kt b/data/src/main/java/mihon/data/extension/anime/repository/AnimeExtensionStoreRepositoryImpl.kt
+index 83ce589..aa60542 100644
+--- a/data/src/main/java/mihon/data/extension/anime/repository/AnimeExtensionStoreRepositoryImpl.kt
++++ b/data/src/main/java/mihon/data/extension/anime/repository/AnimeExtensionStoreRepositoryImpl.kt
+@@ -9,6 +9,7 @@ import logcat.LogPriority
+ import mihon.data.extension.anime.service.AnimeExtensionStoreService
+ import mihon.domain.extension.anime.model.AnimeExtensionStore
+ import mihon.domain.extension.anime.repository.AnimeExtensionStoreRepository
++import mihon.domain.extensionrepo.model.RepositoryFingerprintPolicy
+ import tachiyomi.core.common.util.system.logcat
+ import tachiyomi.data.handlers.anime.AnimeDatabaseHandler
+ 
+@@ -16,8 +17,13 @@ class AnimeExtensionStoreRepositoryImpl(
+     private val service: AnimeExtensionStoreService,
+     private val handler: AnimeDatabaseHandler,
+ ) : AnimeExtensionStoreRepository {
+-    override suspend fun insert(indexUrl: String): Result<Unit> {
+-        return service.fetch(indexUrl).mapCatching { upsert(it) }
++    override suspend fun insert(indexUrl: String, reviewedFingerprint: String): Result<Unit> {
++        return service.fetch(indexUrl).mapCatching { store ->
++            val verified = checkNotNull(RepositoryFingerprintPolicy.reviewed(reviewedFingerprint, store.signingKey)) {
++                "The repository publisher fingerprint does not match the independently reviewed fingerprint"
++            }
++            upsert(store.copy(signingKey = verified))
++        }
+     }
+ 
+     override suspend fun insertFromPreference(indexUrl: String, name: String) {
+@@ -41,14 +47,10 @@ class AnimeExtensionStoreRepositoryImpl(
+                 service.fetch(store.index_url)
+                     .mapCatching { updated ->
+                         check(updated.indexUrl == store.index_url) { "Extension store identity changed" }
+-                        val oldKey = store.signing_key
+-                        val newKey = updated.signingKey
+-                        val validNewKey = newKey.matches(Regex("[0-9a-fA-F]{64}"))
+-                        val migratedWithoutKey = oldKey == "NO_SIGNING_KEY" || oldKey.startsWith("NOFINGERPRINT-")
+-                        check(oldKey == newKey || (migratedWithoutKey && validNewKey)) {
+-                            "Extension store signing key changed; review the repository before re-adding it"
++                        check(RepositoryFingerprintPolicy.unchanged(store.signing_key, updated.signingKey)) {
++                            "Repository publisher is unverified or changed; review its fingerprint before re-enrollment"
+                         }
+-                        upsert(updated)
++                        upsert(updated.copy(signingKey = store.signing_key))
+                     }
+                     .onFailure {
+                         logcat(LogPriority.ERROR, it) {
+diff --git a/domain/src/main/java/eu/kanade/tachiyomi/extension/anime/model/AnimeExtension.kt b/domain/src/main/java/eu/kanade/tachiyomi/extension/anime/model/AnimeExtension.kt
+index 31cfb29..4da75f5 100644
+--- a/domain/src/main/java/eu/kanade/tachiyomi/extension/anime/model/AnimeExtension.kt
++++ b/domain/src/main/java/eu/kanade/tachiyomi/extension/anime/model/AnimeExtension.kt
+@@ -47,6 +47,7 @@ sealed class AnimeExtension {
+         val apkUrl: String,
+         val iconUrl: String,
+         val store: AnimeExtensionStore,
++        val apkSha256: String? = null,
+     ) : AnimeExtension() {
+ 
+         data class AnimeSource(
+@@ -72,6 +73,8 @@ sealed class AnimeExtension {
+         override val versionCode: Long,
+         override val libVersion: Double,
+         val signatureHash: String,
++        val artifactSha256: String? = null,
++        val isShared: Boolean = true,
+         override val lang: String? = null,
+         override val isNsfw: Boolean = false,
+         override val isTorrent: Boolean = false,
+diff --git a/domain/src/main/java/mihon/domain/extension/anime/interactor/AddAnimeExtensionStore.kt b/domain/src/main/java/mihon/domain/extension/anime/interactor/AddAnimeExtensionStore.kt
+index 2c92127..d0ab6a5 100644
+--- a/domain/src/main/java/mihon/domain/extension/anime/interactor/AddAnimeExtensionStore.kt
++++ b/domain/src/main/java/mihon/domain/extension/anime/interactor/AddAnimeExtensionStore.kt
+@@ -5,7 +5,7 @@ import mihon.domain.extension.anime.repository.AnimeExtensionStoreRepository
+ class AddAnimeExtensionStore(
+     private val repository: AnimeExtensionStoreRepository,
+ ) {
+-    suspend operator fun invoke(indexUrl: String): Result<Unit> {
+-        return repository.insert(indexUrl)
++    suspend operator fun invoke(indexUrl: String, reviewedFingerprint: String): Result<Unit> {
++        return repository.insert(indexUrl, reviewedFingerprint)
+     }
+ }
+diff --git a/domain/src/main/java/mihon/domain/extension/anime/repository/AnimeExtensionStoreRepository.kt b/domain/src/main/java/mihon/domain/extension/anime/repository/AnimeExtensionStoreRepository.kt
+index 2dc4e0a..e372495 100644
+--- a/domain/src/main/java/mihon/domain/extension/anime/repository/AnimeExtensionStoreRepository.kt
++++ b/domain/src/main/java/mihon/domain/extension/anime/repository/AnimeExtensionStoreRepository.kt
+@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.Flow
+ import mihon.domain.extension.anime.model.AnimeExtensionStore
+ 
+ interface AnimeExtensionStoreRepository {
+-    suspend fun insert(indexUrl: String): Result<Unit>
++    suspend fun insert(indexUrl: String, reviewedFingerprint: String): Result<Unit>
+ 
+     suspend fun insertFromPreference(indexUrl: String, name: String)
+ 
+diff --git a/domain/src/main/java/mihon/domain/extensionrepo/manga/interactor/CreateMangaExtensionRepo.kt b/domain/src/main/java/mihon/domain/extensionrepo/manga/interactor/CreateMangaExtensionRepo.kt
+index 2467fb6..eaa33e8 100644
+--- a/domain/src/main/java/mihon/domain/extensionrepo/manga/interactor/CreateMangaExtensionRepo.kt
++++ b/domain/src/main/java/mihon/domain/extensionrepo/manga/interactor/CreateMangaExtensionRepo.kt
+@@ -6,6 +6,7 @@ import logcat.LogPriority
+ import mihon.domain.extensionrepo.exception.SaveExtensionRepoException
+ import mihon.domain.extensionrepo.manga.repository.MangaExtensionRepoRepository
+ import mihon.domain.extensionrepo.model.ExtensionRepo
++import mihon.domain.extensionrepo.model.RepositoryFingerprintPolicy
+ import mihon.domain.extensionrepo.service.ExtensionRepoService
+ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+ import tachiyomi.core.common.util.system.logcat
+@@ -16,7 +17,7 @@ class CreateMangaExtensionRepo(
+ ) {
+     private val repoRegex = """^https://.*/index\.min\.json$""".toRegex()
+ 
+-    suspend fun await(indexUrl: String): Result {
++    suspend fun await(indexUrl: String, reviewedFingerprint: String): Result {
+         val formattedIndexUrl = indexUrl.trim().toHttpUrlOrNull()
+             ?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.fragment == null }
+             ?.toString()
+@@ -24,7 +25,20 @@ class CreateMangaExtensionRepo(
+             ?: return Result.InvalidUrl
+ 
+         val baseUrl = formattedIndexUrl.removeSuffix("/index.min.json")
+-        return service.fetchRepoDetails(baseUrl)?.let { insert(it) } ?: Result.InvalidUrl
++        val repo = service.fetchRepoDetails(baseUrl) ?: return Result.InvalidUrl
++        val verified = RepositoryFingerprintPolicy.reviewed(reviewedFingerprint, repo.signingKeyFingerprint)
++            ?: return Result.FingerprintMismatch
++        val reviewed = repo.copy(signingKeyFingerprint = verified)
++        if (repository.getRepo(baseUrl) != null) {
++            // Explicit, independently reviewed re-enrollment; keep the existing URL record.
++            return try {
++                repository.upsertRepo(reviewed)
++                Result.Success
++            } catch (e: SaveExtensionRepoException) {
++                Result.Error
++            }
++        }
++        return insert(reviewed)
+     }
+ 
+     private suspend fun insert(repo: ExtensionRepo): Result {
+@@ -68,6 +82,7 @@ class CreateMangaExtensionRepo(
+     sealed interface Result {
+         data class DuplicateFingerprint(val oldRepo: ExtensionRepo, val newRepo: ExtensionRepo) : Result
+         data object InvalidUrl : Result
++        data object FingerprintMismatch : Result
+         data object RepoAlreadyExists : Result
+         data object Success : Result
+         data object Error : Result
+diff --git a/domain/src/main/java/mihon/domain/extensionrepo/manga/interactor/UpdateMangaExtensionRepo.kt b/domain/src/main/java/mihon/domain/extensionrepo/manga/interactor/UpdateMangaExtensionRepo.kt
+index d5e1a1c..3f2ae2a 100644
+--- a/domain/src/main/java/mihon/domain/extensionrepo/manga/interactor/UpdateMangaExtensionRepo.kt
++++ b/domain/src/main/java/mihon/domain/extensionrepo/manga/interactor/UpdateMangaExtensionRepo.kt
+@@ -5,6 +5,7 @@ import kotlinx.coroutines.awaitAll
+ import kotlinx.coroutines.coroutineScope
+ import mihon.domain.extensionrepo.manga.repository.MangaExtensionRepoRepository
+ import mihon.domain.extensionrepo.model.ExtensionRepo
++import mihon.domain.extensionrepo.model.RepositoryFingerprintPolicy
+ import mihon.domain.extensionrepo.service.ExtensionRepoService
+ 
+ class UpdateMangaExtensionRepo(
+@@ -21,10 +22,10 @@ class UpdateMangaExtensionRepo(
+     suspend fun await(repo: ExtensionRepo) {
+         val newRepo = service.fetchRepoDetails(repo.baseUrl) ?: return
+         if (
+-            repo.signingKeyFingerprint.startsWith("NOFINGERPRINT") ||
+-            repo.signingKeyFingerprint == newRepo.signingKeyFingerprint
++            repo.baseUrl == newRepo.baseUrl &&
++            RepositoryFingerprintPolicy.unchanged(repo.signingKeyFingerprint, newRepo.signingKeyFingerprint)
+         ) {
+-            repository.upsertRepo(newRepo)
++            repository.upsertRepo(newRepo.copy(signingKeyFingerprint = repo.signingKeyFingerprint))
+         }
+     }
+ }
+diff --git a/domain/src/main/java/mihon/domain/extensionrepo/model/RepositoryFingerprintPolicy.kt b/domain/src/main/java/mihon/domain/extensionrepo/model/RepositoryFingerprintPolicy.kt
+new file mode 100644
+index 0000000..b5c2f51
+--- /dev/null
++++ b/domain/src/main/java/mihon/domain/extensionrepo/model/RepositoryFingerprintPolicy.kt
+@@ -0,0 +1,14 @@
++package mihon.domain.extensionrepo.model
++
++object RepositoryFingerprintPolicy {
++    fun normalize(fingerprint: String?): String? =
++        fingerprint?.trim()?.replace(":", "")?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
++
++    fun reviewed(expected: String?, advertised: String?): String? {
++        val trusted = normalize(expected) ?: return null
++        return trusted.takeIf { it == normalize(advertised) }
++    }
++
++    // A routine refresh cannot enroll a new publisher or alter an existing trust pin.
++    fun unchanged(current: String, advertised: String): Boolean = reviewed(current, advertised) != null
++}
+diff --git a/domain/src/main/java/mihon/domain/extensionrepo/service/ExtensionRepoService.kt b/domain/src/main/java/mihon/domain/extensionrepo/service/ExtensionRepoService.kt
+index 93f781d..5db6549 100644
+--- a/domain/src/main/java/mihon/domain/extensionrepo/service/ExtensionRepoService.kt
++++ b/domain/src/main/java/mihon/domain/extensionrepo/service/ExtensionRepoService.kt
+@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
+ import kotlinx.serialization.json.Json
+ import logcat.LogPriority
+ import mihon.domain.extensionrepo.model.ExtensionRepo
++import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+ import tachiyomi.core.common.util.lang.withIOContext
+ import tachiyomi.core.common.util.system.logcat
+ 
+@@ -24,6 +25,10 @@ class ExtensionRepoService(
+     ): ExtensionRepo? {
+         return withIOContext {
+             try {
++                val url = repo.toHttpUrlOrNull() ?: return@withIOContext null
++                if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || url.fragment != null) {
++                    return@withIOContext null
++                }
+                 with(json) {
+                     client.newCall(GET("$repo/repo.json"))
+                         .awaitSuccess()

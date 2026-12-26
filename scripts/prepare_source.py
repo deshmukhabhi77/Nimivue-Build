@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reconstruct 2015 application from pinned 2012 source, installer security overlays, and player stability overlay."""
+"""Reconstruct 2016 application from pinned 2012 source, installer security overlays, and player stability overlay."""
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -78,13 +78,15 @@ def prepare():
         ),
     )
     apply_overlay(SOURCE, "nimi-engine-stability-2015", 12, ("app/src/",))
+    apply_overlay(SOURCE, "extension-trust-2016", 35, ("app/src/", "data/src/", "domain/src/"))
     (SOURCE / "scripts").mkdir(exist_ok=True)
     shutil.copyfile(ROOT / "checks/installer_security_test.py", SOURCE / "scripts/installer_security_test.py")
     subprocess.run(["python3", "scripts/installer_security_test.py", "-v"], cwd=SOURCE, check=True)
+    subprocess.run(["python3", str(ROOT / "checks/extension_phase2_test.py"), str(SOURCE)], check=True)
     subprocess.run(["python3", str(ROOT / "checks/branding_test.py"), str(SOURCE), "-v"], check=True)
     subprocess.run(["git", "add", "-A"], cwd=SOURCE, check=True)
-    subprocess.run(["git", "-c", "user.name=Nimivue Public Build", "-c", "user.email=build@localhost", "commit", "-qm", "Verified 2015 source with installer security and Nimi Engine player stability overlays"], cwd=SOURCE, check=True)
-    print("PASS: checksum-pinned 2012 application, reviewed 2013, 2014 and 2015 overlays, static checks; no private history.")
+    subprocess.run(["git", "-c", "user.name=Nimivue Public Build", "-c", "user.email=build@localhost", "commit", "-qm", "Verified 2016 source with extension artifact and repository trust overlay"], cwd=SOURCE, check=True)
+    print("PASS: checksum-pinned 2012 application, reviewed 2013, 2014, 2015 and 2016 overlays, static checks; no private history.")
 
 
 if __name__ == "__main__":
