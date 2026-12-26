@@ -81,14 +81,15 @@ def prepare():
     apply_overlay(SOURCE, "extension-trust-2016", 35, ("app/src/", "data/src/", "domain/src/"))
     apply_overlay(SOURCE, "format-reviewed-2016", 10, ("app/src/",))
     apply_overlay(SOURCE, "publisher-snapshot-2017", 6, ("app/src/",))
+    apply_overlay(SOURCE, "player-lifecycle-2018", 4, ("app/src/",))
     (SOURCE / "scripts").mkdir(exist_ok=True)
     shutil.copyfile(ROOT / "checks/installer_security_test.py", SOURCE / "scripts/installer_security_test.py")
     subprocess.run(["python3", "scripts/installer_security_test.py", "-v"], cwd=SOURCE, check=True)
     subprocess.run(["python3", str(ROOT / "checks/extension_phase2_test.py"), str(SOURCE)], check=True)
     subprocess.run(["python3", str(ROOT / "checks/branding_test.py"), str(SOURCE), "-v"], check=True)
     subprocess.run(["git", "add", "-A"], cwd=SOURCE, check=True)
-    subprocess.run(["git", "-c", "user.name=Nimivue Public Build", "-c", "user.email=build@localhost", "commit", "-qm", "Verified 2017 source with publisher snapshot and prior security overlays"], cwd=SOURCE, check=True)
-    print("PASS: checksum-pinned 2012 application, reviewed 2013–2017 overlays including recorded 2016 formatting, static checks; no private history.")
+    subprocess.run(["git", "-c", "user.name=Nimivue Public Build", "-c", "user.email=build@localhost", "commit", "-qm", "Verified 2018 player lifecycle source and prior security overlays"], cwd=SOURCE, check=True)
+    print("PASS: checksum-pinned 2012 application, reviewed 2013–2018 overlays including recorded 2016 formatting, static checks; no private history.")
 
 
 if __name__ == "__main__":

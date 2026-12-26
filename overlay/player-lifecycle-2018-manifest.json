@@ -1,0 +1,18 @@
+{
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt": {
+    "before": "8595335b78335d2dfc5d69fda381ae474c0fd463ed4766b9d2fdc0e91ddd30af",
+    "after": "bf59819a0d128707f258b457cbb6b048f479876c04a69ea95df16d605d8380ed"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicy.kt": {
+    "before": "16def47d53a3830a35900a8805f0a3b1688bf8d73f82a35853fe6247208241d8",
+    "after": "f083847adecf1a79db299b59c40a68de8a742d5dfe640729a7d47f924e2dd235"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt": {
+    "before": "16fd240a91314c6477404c013eb6bc67a30eb1a692cbe2e8972c4ed04f1326fd",
+    "after": "66b8629c8400a135fcb55fdd4748c4549028dde852af0911e49bd3f452aa71c2"
+  },
+  "app/src/test/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicyTest.kt": {
+    "before": "167a17dace893b9f50bce686179215000db263d46b89432bb8dd64259db4b055",
+    "after": "01002b7ceabb1aae21be91a5c81cc5bd1450afbe67150de0a59299bfa722b13f"
+  }
+}

@@ -1,0 +1,368 @@
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
+index 66b12f0..a99ae87 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
+@@ -55,7 +55,6 @@ import androidx.core.view.WindowCompat
+ import androidx.core.view.WindowInsetsCompat
+ import androidx.core.view.WindowInsetsControllerCompat
+ import androidx.lifecycle.lifecycleScope
+-import androidx.lifecycle.viewModelScope
+ import androidx.media.AudioAttributesCompat
+ import androidx.media.AudioFocusRequestCompat
+ import androidx.media.AudioManagerCompat
+@@ -88,13 +87,13 @@ import eu.kanade.tachiyomi.util.system.powerManager
+ import eu.kanade.tachiyomi.util.system.toShareIntent
+ import eu.kanade.tachiyomi.util.system.toast
+ import `is`.xyz.mpv.MPVLib
+-import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
+ import kotlinx.coroutines.flow.launchIn
+ import kotlinx.coroutines.flow.onEach
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withContext
+ import kotlinx.serialization.json.Json
+ import logcat.LogPriority
+ import tachiyomi.core.common.i18n.stringResource
+@@ -156,6 +155,7 @@ class PlayerActivity : BaseActivity() {
+ 
+     @Volatile
+     private var screenLockExit = false
++    private var fileLoadedJob: Job? = null
+     private var screenOffReceiverRegistered = false
+     private val keyguardManager by lazy { getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager }
+     private val screenOffReceiver = object : BroadcastReceiver() {
+@@ -167,7 +167,7 @@ class PlayerActivity : BaseActivity() {
+     internal fun canResumePlayback(): Boolean = PlayerStabilityPolicy.canPlay(
+         screenInteractive = powerManager.isInteractive,
+         keyguardLocked = keyguardManager.isKeyguardLocked,
+-        visible = playbackVisible && playerReady && !screenLockExit,
++        visible = playbackVisible && canHandleNativeCallbacks(),
+         finishing = isFinishing || isDestroyed,
+     )
+ 
+@@ -182,6 +182,13 @@ class PlayerActivity : BaseActivity() {
+         finishing = isFinishing || isDestroyed,
+     )
+ 
++    private fun canHandleNativeCallbacks(): Boolean = PlayerStabilityPolicy.canHandleNativeCallbacks(
++        ready = playerReady,
++        lockExit = screenLockExit,
++        exiting = player.isExiting,
++        finishing = isFinishing || isDestroyed,
++    )
++
+     private fun releaseForScreenLock() {
+         if (screenLockExit || !playerReady || isFinishing || isDestroyed) return
+         // Pausing alone leaves native decoder/output resources allocated. Save progress,
+@@ -189,9 +196,19 @@ class PlayerActivity : BaseActivity() {
+         screenLockExit = true
+         playbackVisible = false
+         player.isExiting = true
+-        pauseForHiddenScreen()
+-        MPVLib.command(arrayOf("stop"))
+-        finish()
++        fileLoadedJob?.cancel()
++        // No further observer or media-session native reads while the session is closing.
++        playerReady = false
++        viewModel.markPlaybackStopped()
++        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
++        viewModel.saveCurrentEpisodeWatchingProgress()
++        try {
++            MPVLib.command(arrayOf("stop"))
++        } catch (e: Exception) {
++            logcat(LogPriority.ERROR, e) { "Failed to stop player during screen lock" }
++        } finally {
++            finish()
++        }
+     }
+ 
+     private fun pauseForHiddenScreen() {
+@@ -368,6 +385,7 @@ class PlayerActivity : BaseActivity() {
+     override fun onDestroy() {
+         playbackVisible = false
+         playerReady = false
++        fileLoadedJob?.cancel()
+         if (screenOffReceiverRegistered) {
+             unregisterReceiver(screenOffReceiver)
+             screenOffReceiverRegistered = false
+@@ -418,6 +436,7 @@ class PlayerActivity : BaseActivity() {
+             return
+         }
+ 
++        playbackVisible = false
+         player.isExiting = true
+         if (isFinishing) {
+             viewModel.deletePendingEpisodes()
+@@ -630,7 +649,7 @@ class PlayerActivity : BaseActivity() {
+     private fun copyFontsDirectory(mpvDir: UniFile) {
+         // TODO: I think this is a bad hack.
+         //  We need to find a way to let MPV directly access our fonts directory.
+-        CoroutineScope(Dispatchers.IO).launchIO {
++        lifecycleScope.launch(Dispatchers.IO) {
+             val fontsDirectory = mpvDir.createDirectory(MPV_FONTS_DIR)!!
+ 
+             storageManager.getFontsDirectory()?.listFiles()?.forEach { font ->
+@@ -640,13 +659,16 @@ class PlayerActivity : BaseActivity() {
+                 }
+             }
+ 
+-            MPVLib.setPropertyString("sub-fonts-dir", fontsDirectory.filePath!!)
+-            MPVLib.setPropertyString("osd-fonts-dir", fontsDirectory.filePath!!)
++            withContext(Dispatchers.Main) {
++                if (!canLoadNativeVideo() || screenLocked()) return@withContext
++                MPVLib.setPropertyString("sub-fonts-dir", fontsDirectory.filePath!!)
++                MPVLib.setPropertyString("osd-fonts-dir", fontsDirectory.filePath!!)
++            }
+         }
+     }
+ 
+     fun setupCustomButtons(buttons: List<CustomButton>) {
+-        CoroutineScope(Dispatchers.IO).launchIO {
++        lifecycleScope.launch(Dispatchers.IO) {
+             val scriptsDir = {
+                 UniFile.fromFile(applicationContext.filesDir)
+                     ?.createDirectory(MPV_DIR)
+@@ -688,8 +710,11 @@ class PlayerActivity : BaseActivity() {
+                 it.write(customButtonsContent)
+             }
+ 
+-            file?.let {
+-                MPVLib.command(arrayOf("load-script", it.filePath))
++            withContext(Dispatchers.Main) {
++                if (!canLoadNativeVideo() || screenLocked()) return@withContext
++                file?.let {
++                    MPVLib.command(arrayOf("load-script", it.filePath))
++                }
+             }
+         }
+     }
+@@ -750,6 +775,7 @@ class PlayerActivity : BaseActivity() {
+             super.onResume()
+             return
+         }
++        playbackVisible = true
+         if (!player.isExiting) {
+             super.onResume()
+             return
+@@ -766,6 +792,10 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     override fun onConfigurationChanged(newConfig: Configuration) {
++        if (!canLoadNativeVideo()) {
++            super.onConfigurationChanged(newConfig)
++            return
++        }
+         if (!isInPictureInPictureMode) {
+             viewModel.changeVideoAspect(playerPreferences.aspectState().get())
+         } else {
+@@ -781,7 +811,7 @@ class PlayerActivity : BaseActivity() {
+     // A bunch of observers
+ 
+     internal fun onObserverEvent(property: String, value: Long) {
+-        if (player.isExiting) return
++        if (!canHandleNativeCallbacks()) return
+         when (property) {
+             "time-pos" -> {
+                 viewModel.updatePlayBackPos(value.toFloat())
+@@ -797,7 +827,7 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     internal fun onObserverEvent(property: String) {
+-        if (player.isExiting) return
++        if (!canHandleNativeCallbacks()) return
+         when (property) {
+             "chapter-list" -> {
+                 viewModel.loadChapters()
+@@ -808,13 +838,17 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     internal fun onObserverEvent(property: String, value: Boolean) {
+-        if (!playerReady || screenLockExit) return
++        if (!canLoadNativeVideo()) return
+         // Reject late file-load/script resumes even after the activity has stopped.
+         if (property == "pause" && !value && !canResumePlayback()) {
++            if (screenLocked()) {
++                releaseForScreenLock()
++                return
++            }
+             pauseForHiddenScreen()
+             return
+         }
+-        if (player.isExiting) return
++        if (!canHandleNativeCallbacks()) return
+         when (property) {
+             "pause" -> {
+                 if (value && player.paused == true) {
+@@ -853,7 +887,7 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     internal fun onObserverEvent(property: String, value: String) {
+-        if (player.isExiting) return
++        if (!canHandleNativeCallbacks()) return
+         when (property.substringBeforeLast("/")) {
+             "aid" -> trackId(value)?.let { viewModel.updateAudio(it) }
+             "sid" -> trackId(value)?.let { viewModel.updateSubtitle(it, viewModel.selectedSubtitles.value.second) }
+@@ -867,7 +901,7 @@ class PlayerActivity : BaseActivity() {
+ 
+     @SuppressLint("NewApi")
+     internal fun onObserverEvent(property: String, value: Double) {
+-        if (player.isExiting) return
++        if (!canHandleNativeCallbacks()) return
+         when (property) {
+             "speed" -> viewModel.playbackSpeed.update { value.toFloat() }
+             "video-params/aspect" -> if (isPipSupportedAndEnabled) createPipParams()
+@@ -875,18 +909,19 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     internal fun event(eventId: Int) {
+-        if (player.isExiting) return
++        if (!canHandleNativeCallbacks()) return
+         when (eventId) {
+             MPVLib.mpvEventId.MPV_EVENT_FILE_LOADED -> {
+-                viewModel.viewModelScope.launchIO { fileLoaded() }
++                fileLoadedJob?.cancel()
++                fileLoadedJob = lifecycleScope.launch { fileLoaded() }
+             }
+             MPVLib.mpvEventId.MPV_EVENT_SEEK -> viewModel.isLoading.update { true }
+-            MPVLib.mpvEventId.MPV_EVENT_PLAYBACK_RESTART -> player.isExiting = false
+         }
+     }
+ 
+     fun createPipParams(): PictureInPictureParams {
+         val builder = PictureInPictureParams.Builder()
++        if (!canLoadNativeVideo()) return builder.build()
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+             val anime = viewModel.currentAnime.value
+             val episode = viewModel.currentEpisode.value
+@@ -935,7 +970,7 @@ class PlayerActivity : BaseActivity() {
+             viewModel.sheetShown.update { Sheets.None }
+             pipReceiver = object : BroadcastReceiver() {
+                 override fun onReceive(context: Context?, intent: Intent?) {
+-                    if (intent == null || intent.action != PIP_INTENTS_FILTER) return
++                    if (!canLoadNativeVideo() || intent == null || intent.action != PIP_INTENTS_FILTER) return
+                     when (intent.getIntExtra(PIP_INTENT_ACTION, 0)) {
+                         PIP_PAUSE -> viewModel.pause()
+                         PIP_PLAY -> viewModel.unpause()
+@@ -1304,6 +1339,7 @@ class PlayerActivity : BaseActivity() {
+                 releaseForScreenLock()
+                 return@launch
+             }
++            fileLoadedJob?.cancel()
+             MPVLib.command(arrayOf("loadfile", videoUrl, "replace", "0", videoOptions))
+         }
+     }
+@@ -1389,8 +1425,12 @@ class PlayerActivity : BaseActivity() {
+     // at void eu.kanade.tachiyomi.ui.player.PlayerActivity.fileLoaded() (PlayerActivity.kt:1874)
+     // at void eu.kanade.tachiyomi.ui.player.PlayerActivity.event(int) (PlayerActivity.kt:1566)
+     // at void is.xyz.mpv.MPVLib.event(int) (MPVLib.java:86)
+-    private fun fileLoaded() {
+-        if (player.isExiting) return
++    private suspend fun fileLoaded() {
++        if (!canHandleNativeCallbacks()) return
++        if (screenLocked()) {
++            releaseForScreenLock()
++            return
++        }
+         setMpvOptions()
+         setMpvMediaTitle()
+         setupPlayerOrientation()
+@@ -1399,22 +1439,24 @@ class PlayerActivity : BaseActivity() {
+ 
+         // aniSkip stuff
+         viewModel.waitingSkipIntro = playerPreferences.waitingTimeIntroSkip().get()
+-        runBlocking {
+-            if (
+-                viewModel.introSkipEnabled &&
+-                playerPreferences.aniSkipEnabled().get() &&
+-                !(playerPreferences.disableAniSkipOnChapters().get() && viewModel.chapters.value.isNotEmpty())
+-            ) {
+-                viewModel.aniSkipResponse(player.duration)?.let {
+-                    viewModel.updateChapters(
+-                        ChapterUtils.mergeChapters(
+-                            currentChapters = viewModel.chapters.value,
+-                            stamps = it,
+-                            duration = player.duration,
+-                        ),
+-                    )
+-                    viewModel.setChapter(viewModel.pos.value)
+-                }
++        if (
++            viewModel.introSkipEnabled &&
++            playerPreferences.aniSkipEnabled().get() &&
++            !(playerPreferences.disableAniSkipOnChapters().get() && viewModel.chapters.value.isNotEmpty())
++        ) {
++            val duration = player.duration
++            val episodeId = viewModel.currentEpisode.value?.id
++            val stamps = withContext(Dispatchers.IO) { viewModel.aniSkipResponse(duration) }
++            if (!canHandleNativeCallbacks() || screenLocked() || viewModel.currentEpisode.value?.id != episodeId) return
++            stamps?.let {
++                viewModel.updateChapters(
++                    ChapterUtils.mergeChapters(
++                        currentChapters = viewModel.chapters.value,
++                        stamps = it,
++                        duration = duration,
++                    ),
++                )
++                viewModel.setChapter(viewModel.pos.value)
+             }
+         }
+     }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicy.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicy.kt
+index 086fa9c..69b4fc0 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicy.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicy.kt
+@@ -22,6 +22,9 @@ internal object PlayerStabilityPolicy {
+     fun canLoadNativeVideo(ready: Boolean, lockExit: Boolean, finishing: Boolean): Boolean =
+         ready && !lockExit && !finishing
+ 
++    fun canHandleNativeCallbacks(ready: Boolean, lockExit: Boolean, exiting: Boolean, finishing: Boolean): Boolean =
++        canLoadNativeVideo(ready, lockExit, finishing) && !exiting
++
+     // Keep the forward buffer; use at most one quarter of it for rewind history.
+     fun backCacheMiB(forwardCacheMiB: Int): Int = (forwardCacheMiB / 4).coerceIn(1, 16)
+ }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
+index 41c0592..7a2423d 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
+@@ -649,6 +649,10 @@ class PlayerViewModel @JvmOverloads constructor(
+         }
+     }
+ 
++    internal fun markPlaybackStopped() {
++        _paused.update { true }
++    }
++
+     fun pause() {
+         if (!activity.playerReady) {
+             _paused.update { true }
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicyTest.kt b/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicyTest.kt
+index 413d28e..965f808 100644
+--- a/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicyTest.kt
++++ b/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlayerStabilityPolicyTest.kt
+@@ -74,6 +74,22 @@ class PlayerStabilityPolicyTest {
+         assertFalse(PlayerStabilityPolicy.canLoadNativeVideo(true, false, true))
+     }
+ 
++    @Test
++    fun queuedCallbacksOnlyRunInLiveNativeSession() {
++        listOf(false, true).forEach { ready ->
++            listOf(false, true).forEach { lockExit ->
++                listOf(false, true).forEach { exiting ->
++                    listOf(false, true).forEach { finishing ->
++                        assertEquals(
++                            ready && !lockExit && !exiting && !finishing,
++                            PlayerStabilityPolicy.canHandleNativeCallbacks(ready, lockExit, exiting, finishing),
++                        )
++                    }
++                }
++            }
++        }
++    }
++
+     @Test
+     fun rewindBudgetIsBoundedForBothExistingForwardBudgets() {
+         assertEquals(8, PlayerStabilityPolicy.backCacheMiB(32))
