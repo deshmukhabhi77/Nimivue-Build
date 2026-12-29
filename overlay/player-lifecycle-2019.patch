@@ -1,0 +1,595 @@
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackRequestGate.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackRequestGate.kt
+new file mode 100644
+index 0000000..4a1c4d1
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackRequestGate.kt
+@@ -0,0 +1,14 @@
++package eu.kanade.tachiyomi.ui.player
++
++/** Main-thread-only request identity; closing playback invalidates every outstanding request. */
++internal class PlaybackRequestGate {
++    private var generation = 0L
++
++    fun begin(): Long = ++generation
++
++    fun invalidate() {
++        generation++
++    }
++
++    fun isCurrent(request: Long): Boolean = generation == request
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
+index a99ae87..74c88df 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
+@@ -40,6 +40,8 @@ import android.media.session.PlaybackState
+ import android.net.Uri
+ import android.os.Build
+ import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
+ import android.util.Rational
+ import android.view.KeyEvent
+ import android.view.View
+@@ -87,6 +89,7 @@ import eu.kanade.tachiyomi.util.system.powerManager
+ import eu.kanade.tachiyomi.util.system.toShareIntent
+ import eu.kanade.tachiyomi.util.system.toast
+ import `is`.xyz.mpv.MPVLib
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.Job
+ import kotlinx.coroutines.flow.launchIn
+@@ -97,8 +100,6 @@ import kotlinx.coroutines.withContext
+ import kotlinx.serialization.json.Json
+ import logcat.LogPriority
+ import tachiyomi.core.common.i18n.stringResource
+-import tachiyomi.core.common.util.lang.launchIO
+-import tachiyomi.core.common.util.lang.launchNonCancellable
+ import tachiyomi.core.common.util.lang.launchUI
+ import tachiyomi.core.common.util.lang.withUIContext
+ import tachiyomi.core.common.util.system.logcat
+@@ -156,6 +157,9 @@ class PlayerActivity : BaseActivity() {
+     @Volatile
+     private var screenLockExit = false
+     private var fileLoadedJob: Job? = null
++    private var videoLoadJob: Job? = null
++    private var episodeInitJob: Job? = null
++    private val videoRequests = PlaybackRequestGate()
+     private var screenOffReceiverRegistered = false
+     private val keyguardManager by lazy { getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager }
+     private val screenOffReceiver = object : BroadcastReceiver() {
+@@ -182,12 +186,12 @@ class PlayerActivity : BaseActivity() {
+         finishing = isFinishing || isDestroyed,
+     )
+ 
+-    private fun canHandleNativeCallbacks(): Boolean = PlayerStabilityPolicy.canHandleNativeCallbacks(
++    internal fun canHandleNativeCallbacks(): Boolean = PlayerStabilityPolicy.canHandleNativeCallbacks(
+         ready = playerReady,
+         lockExit = screenLockExit,
+         exiting = player.isExiting,
+         finishing = isFinishing || isDestroyed,
+-    )
++    ) && !screenLocked()
+ 
+     private fun releaseForScreenLock() {
+         if (screenLockExit || !playerReady || isFinishing || isDestroyed) return
+@@ -196,7 +200,7 @@ class PlayerActivity : BaseActivity() {
+         screenLockExit = true
+         playbackVisible = false
+         player.isExiting = true
+-        fileLoadedJob?.cancel()
++        cancelPendingPlayback()
+         // No further observer or media-session native reads while the session is closing.
+         playerReady = false
+         viewModel.markPlaybackStopped()
+@@ -211,6 +215,14 @@ class PlayerActivity : BaseActivity() {
+         }
+     }
+ 
++    private fun cancelPendingPlayback() {
++        videoRequests.invalidate()
++        videoLoadJob?.cancel()
++        episodeInitJob?.cancel()
++        fileLoadedJob?.cancel()
++        viewModel.cancelHosterVideoLinksJob()
++    }
++
+     private fun pauseForHiddenScreen() {
+         viewModel.pause()
+         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+@@ -255,6 +267,8 @@ class PlayerActivity : BaseActivity() {
+ 
+     override fun onNewIntent(intent: Intent) {
+         super.onNewIntent(intent)
++        if (!canLoadNativeVideo() || screenLocked()) return
++        cancelPendingPlayback()
+ 
+         val animeId = intent.extras?.getLong("animeId") ?: -1
+         val episodeId = intent.extras?.getLong("episodeId") ?: -1
+@@ -273,23 +287,26 @@ class PlayerActivity : BaseActivity() {
+ 
+         viewModel.saveCurrentEpisodeWatchingProgress()
+ 
+-        lifecycleScope.launchNonCancellable {
++        episodeInitJob = lifecycleScope.launch(Dispatchers.IO) {
+             viewModel.updateIsLoadingEpisode(true)
+             viewModel.updateIsLoadingHosters(true)
+ 
+             val initResult = viewModel.init(animeId, episodeId, hostList, hostIndex, vidIndex)
++            if (!canLoadNativeVideo()) return@launch
+             if (!initResult.second.getOrDefault(false)) {
+                 val exception = initResult.second.exceptionOrNull() ?: IllegalStateException(
+                     "Unknown error",
+                 )
+                 withUIContext {
+-                    setInitialEpisodeError(exception)
++                    if (canLoadNativeVideo()) setInitialEpisodeError(exception)
+                 }
++                return@launch
+             }
+ 
+             viewModel.updateIsLoadingHosters(false)
+ 
+-            lifecycleScope.launch {
++            withContext(Dispatchers.Main) {
++                if (!canLoadNativeVideo() || screenLocked()) return@withContext
+                 viewModel.loadHosters(
+                     source = viewModel.currentSource.value!!,
+                     hosterList = initResult.first.hosterList ?: emptyList(),
+@@ -385,7 +402,7 @@ class PlayerActivity : BaseActivity() {
+     override fun onDestroy() {
+         playbackVisible = false
+         playerReady = false
+-        fileLoadedJob?.cancel()
++        cancelPendingPlayback()
+         if (screenOffReceiverRegistered) {
+             unregisterReceiver(screenOffReceiver)
+             screenOffReceiverRegistered = false
+@@ -728,7 +745,7 @@ class PlayerActivity : BaseActivity() {
+                     AudioAttributesCompat.Builder().setUsage(AudioAttributesCompat.USAGE_MEDIA)
+                         .setContentType(AudioAttributesCompat.CONTENT_TYPE_MUSIC).build(),
+                 )
+-                it.setOnAudioFocusChangeListener(audioFocusChangeListener)
++                it.setOnAudioFocusChangeListener(audioFocusChangeListener, Handler(Looper.getMainLooper()))
+             }.build()
+             AudioManagerCompat.requestAudioFocus(audioManager, request).let {
+                 if (it == AudioManager.AUDIOFOCUS_REQUEST_FAILED) return@let
+@@ -738,6 +755,7 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener {
++        if (!canHandleNativeCallbacks()) return@OnAudioFocusChangeListener
+         when (it) {
+             AudioManager.AUDIOFOCUS_LOSS,
+             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+@@ -1011,6 +1029,7 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
++        if (!canHandleNativeCallbacks()) return super.onKeyDown(keyCode, event)
+         when (keyCode) {
+             KeyEvent.KEYCODE_VOLUME_UP -> {
+                 viewModel.changeVolumeBy(1)
+@@ -1038,7 +1057,7 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+-        if (player.onKey(event!!)) return true
++        if (canHandleNativeCallbacks() && event != null && player.onKey(event)) return true
+         return super.onKeyUp(keyCode, event)
+     }
+ 
+@@ -1051,6 +1070,7 @@ class PlayerActivity : BaseActivity() {
+             setCallback(
+                 object : MediaSession.Callback() {
+                     override fun onPlay() {
++                        if (!canHandleNativeCallbacks()) return
+                         when (playAction) {
+                             SingleActionGesture.None -> {}
+                             SingleActionGesture.Seek -> {}
+@@ -1068,6 +1088,7 @@ class PlayerActivity : BaseActivity() {
+                     }
+ 
+                     override fun onPause() {
++                        if (!canHandleNativeCallbacks()) return
+                         when (playAction) {
+                             SingleActionGesture.None -> {}
+                             SingleActionGesture.Seek -> {}
+@@ -1085,6 +1106,7 @@ class PlayerActivity : BaseActivity() {
+                     }
+ 
+                     override fun onSkipToPrevious() {
++                        if (!canHandleNativeCallbacks()) return
+                         when (previousAction) {
+                             SingleActionGesture.None -> {}
+                             SingleActionGesture.Seek -> {
+@@ -1102,6 +1124,7 @@ class PlayerActivity : BaseActivity() {
+                     }
+ 
+                     override fun onSkipToNext() {
++                        if (!canHandleNativeCallbacks()) return
+                         when (nextAction) {
+                             SingleActionGesture.None -> {}
+                             SingleActionGesture.Seek -> {
+@@ -1119,6 +1142,7 @@ class PlayerActivity : BaseActivity() {
+                     }
+ 
+                     override fun onStop() {
++                        if (!canHandleNativeCallbacks()) return
+                         super.onStop()
+                         isActive = false
+                         pauseForHiddenScreen()
+@@ -1159,6 +1183,8 @@ class PlayerActivity : BaseActivity() {
+      * @param autoPlay whether the episode is switching due to auto play
+      */
+     internal fun changeEpisode(episodeId: Long?, autoPlay: Boolean = false) {
++        if (!canHandleNativeCallbacks()) return
++        cancelPendingPlayback()
+         viewModel.sheetShown.update { _ -> Sheets.None }
+         viewModel.panelShown.update { _ -> Panels.None }
+         viewModel.pause()
+@@ -1221,69 +1247,95 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     fun setVideo(video: Video?, position: Long? = null) {
+-        if (!canLoadNativeVideo() || player.isExiting) return
+         if (video == null) return
+-        httpServer?.stop()
+-        httpServer = null
+-
+-        setHttpOptions(video)
+-
+-        if (viewModel.isLoadingEpisode.value) {
+-            viewModel.currentEpisode.value?.let { episode ->
+-                val preservePos = playerPreferences.preserveWatchingPosition().get()
+-                val resumePosition = position
+-                    ?: if (episode.seen && !preservePos) {
+-                        0L
+-                    } else {
+-                        episode.last_second_seen
+-                    }
+-                MPVLib.command(arrayOf("set", "start", "${resumePosition / 1000F}"))
+-            }
+-        } else {
+-            player.timePos?.let {
+-                MPVLib.command(arrayOf("set", "start", "${player.timePos}"))
++        lifecycleScope.launch {
++            if (!canHandleNativeCallbacks() || viewModel.currentVideo.value !== video) return@launch
++            videoLoadJob?.cancel()
++            val request = videoRequests.begin()
++            fileLoadedJob?.cancel()
++            videoLoadJob = lifecycleScope.launch {
++                prepareVideo(video, position, request)
+             }
+         }
++    }
+ 
+-        val videoOptions = video.mpvArgs.joinToString(",") { (option, value) ->
+-            "$option=\"$value\""
+-        }
++    private suspend fun prepareVideo(video: Video, position: Long?, request: Long) {
++        if (!videoRequests.isCurrent(request) || !canHandleNativeCallbacks()) return
++        var pendingServer: HttpServer? = null
++        try {
++            httpServer?.stop()
++            httpServer = null
+ 
+-        if (torrentPreferences.torrServerEnable().get() &&
+-            (
+-                video.videoUrl.startsWith(torrentServerApi.hostUrl) ||
+-                    video.videoUrl.startsWith("magnet") ||
+-                    video.videoUrl.endsWith("torrent")
+-                )
+-        ) {
+-            launchIO {
+-                TorrentServerService.start()
+-                torrentLinkHandler(video.videoUrl, video.videoTitle, videoOptions)
+-            }
+-        } else {
+-            launchIO {
+-                val httpSource = viewModel.currentSource.value as? AnimeHttpSource
+-                var videoUrl: String = video.videoUrl
+-                if (video.usesHttpServer() && httpSource != null) {
+-                    val port = try {
+-                        httpServer = httpSource.createHttpServer()
+-                        httpServer?.start()
+-                        httpServer?.listeningPort ?: 0
+-                    } catch (e: Exception) {
+-                        logcat(LogPriority.ERROR, e) { "Failed to start http server" }
+-                        launchUI {
+-                            toast(AYMR.strings.http_server_start_failure)
++            setHttpOptions(video)
++
++            if (viewModel.isLoadingEpisode.value) {
++                viewModel.currentEpisode.value?.let { episode ->
++                    val preservePos = playerPreferences.preserveWatchingPosition().get()
++                    val resumePosition = position
++                        ?: if (episode.seen && !preservePos) {
++                            0L
++                        } else {
++                            episode.last_second_seen
+                         }
+-                        return@launchIO
+-                    }
++                    MPVLib.command(arrayOf("set", "start", "${resumePosition / 1000F}"))
++                }
++            } else {
++                player.timePos?.let {
++                    MPVLib.command(arrayOf("set", "start", "$it"))
++                }
++            }
+ 
+-                    val newVideo = video.copyHttpServer(port)
+-                    videoUrl = newVideo.videoUrl
+-                    viewModel.updateVideo(newVideo)
++            val videoOptions = video.mpvArgs.joinToString(",") { (option, value) ->
++                "$option=\"$value\""
++            }
++
++            val httpSource = viewModel.currentSource.value as? AnimeHttpSource
++            val useTorrent = torrentPreferences.torrServerEnable().get() &&
++                (
++                    video.videoUrl.startsWith(torrentServerApi.hostUrl) ||
++                        video.videoUrl.startsWith("magnet") ||
++                        video.videoUrl.endsWith("torrent")
++                    )
++            var preparedVideo = video
++            val videoUrl = withContext(Dispatchers.IO) {
++                if (useTorrent) {
++                    TorrentServerService.start()
++                    torrentLinkHandler(video.videoUrl, video.videoTitle)
++                } else {
++                    if (video.usesHttpServer() && httpSource != null) {
++                        val server = checkNotNull(httpSource.createHttpServer()) { "HTTP server unavailable" }
++                        pendingServer = server
++                        server.start()
++                        check(server.listeningPort > 0) { "HTTP server did not start" }
++                        preparedVideo = video.copyHttpServer(server.listeningPort)
++                    }
++                    parseVideoUrl(preparedVideo.videoUrl)
+                 }
++            }
+ 
+-                loadNativeVideo(parseVideoUrl(videoUrl), videoOptions)
++            if (!videoRequests.isCurrent(request) || !canLoadNativeVideo()) return
++            if (screenLocked()) {
++                releaseForScreenLock()
++                return
++            }
++            if (!canHandleNativeCallbacks() || videoUrl == null || viewModel.currentVideo.value !== video) return
++            // Transfer ownership only on Main and only for the live request.
++            httpServer = pendingServer
++            pendingServer = null
++            if (preparedVideo !== video) viewModel.updateVideo(preparedVideo)
++            MPVLib.command(arrayOf("loadfile", videoUrl, "replace", "0", videoOptions))
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Exception) {
++            logcat(LogPriority.ERROR, e) { "Failed to prepare video" }
++            if (videoRequests.isCurrent(request) && canHandleNativeCallbacks()) {
++                viewModel.updateIsLoadingEpisode(false)
++                viewModel.isLoading.update { false }
++                toast(e.message)
+             }
++        } finally {
++            // A canceled request never publishes its private server to the activity.
++            pendingServer?.let { runCatching { it.stop() } }
+         }
+     }
+ 
+@@ -1301,17 +1353,14 @@ class PlayerActivity : BaseActivity() {
+         finish()
+     }
+ 
+-    private suspend fun torrentLinkHandler(videoUrl: String, title: String, videoOptions: String) {
++    private suspend fun torrentLinkHandler(videoUrl: String, title: String): String {
+         var index = 0
+ 
+         // check if link is from localSource
+         if (videoUrl.startsWith("content://")) {
+             val videoInputStream = applicationContext.contentResolver.openInputStream(videoUrl.toUri())
+-            val torrent = torrentServerApi.uploadTorrent(videoInputStream!!, title, false)
+-            val torrentUrl = torrentServerUtils.getTorrentPlayLink(torrent, 0)
+-
+-            loadNativeVideo(torrentUrl, videoOptions)
+-            return
++            val torrent = videoInputStream!!.use { torrentServerApi.uploadTorrent(it, title, false) }
++            return torrentServerUtils.getTorrentPlayLink(torrent, 0)
+         }
+ 
+         // check if link is from magnet, in that check if index is present
+@@ -1326,22 +1375,7 @@ class PlayerActivity : BaseActivity() {
+         }
+ 
+         val currentTorrent = torrentServerApi.addTorrent(videoUrl, title, "", "", false)
+-        val videoTorrentUrl = torrentServerUtils.getTorrentPlayLink(currentTorrent, index)
+-
+-        loadNativeVideo(videoTorrentUrl, videoOptions)
+-    }
+-
+-    private fun loadNativeVideo(videoUrl: String?, videoOptions: String) {
+-        if (videoUrl == null) return
+-        lifecycleScope.launch {
+-            if (!canLoadNativeVideo()) return@launch
+-            if (screenLocked()) {
+-                releaseForScreenLock()
+-                return@launch
+-            }
+-            fileLoadedJob?.cancel()
+-            MPVLib.command(arrayOf("loadfile", videoUrl, "replace", "0", videoOptions))
+-        }
++        return torrentServerUtils.getTorrentPlayLink(currentTorrent, index)
+     }
+ 
+     fun parseVideoUrl(videoUrl: String?): String? {
+@@ -1447,7 +1481,7 @@ class PlayerActivity : BaseActivity() {
+             val duration = player.duration
+             val episodeId = viewModel.currentEpisode.value?.id
+             val stamps = withContext(Dispatchers.IO) { viewModel.aniSkipResponse(duration) }
+-            if (!canHandleNativeCallbacks() || screenLocked() || viewModel.currentEpisode.value?.id != episodeId) return
++            if (!canHandleNativeCallbacks() || viewModel.currentEpisode.value?.id != episodeId) return
+             stamps?.let {
+                 viewModel.updateChapters(
+                     ChapterUtils.mergeChapters(
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
+index 7a2423d..ad34dd0 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
+@@ -99,7 +99,9 @@ import kotlinx.coroutines.async
+ import kotlinx.coroutines.awaitAll
+ import kotlinx.coroutines.channels.Channel
+ import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.currentCoroutineContext
+ import kotlinx.coroutines.delay
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.asStateFlow
+ import kotlinx.coroutines.flow.first
+@@ -419,6 +421,7 @@ class PlayerViewModel @JvmOverloads constructor(
+     fun loadTracks() {
+         trackLoadingJob?.cancel()
+         trackLoadingJob = viewModelScope.launch {
++            if (!activity.canHandleNativeCallbacks()) return@launch
+             val possibleTrackTypes = listOf("audio", "sub")
+             val subTracks = mutableListOf<VideoTrack>()
+             val audioTracks = mutableListOf(
+@@ -453,6 +456,7 @@ class PlayerViewModel @JvmOverloads constructor(
+      * or select the first one in the list if trackSelect fails.
+      */
+     fun onFinishLoadingTracks() {
++        if (!activity.canHandleNativeCallbacks()) return
+         val preferredSubtitle = trackSelect.getPreferredTrackIndex(subtitleTracks.value)
+         (preferredSubtitle ?: subtitleTracks.value.firstOrNull())?.let {
+             activity.player.sid = it.id
+@@ -1293,15 +1297,15 @@ class PlayerViewModel @JvmOverloads constructor(
+                 _hasPreviousEpisode.update { _ -> getCurrentEpisodeIndex() != 0 }
+                 _hasNextEpisode.update { _ -> getCurrentEpisodeIndex() != currentPlaylist.value.size - 1 }
+ 
+-                // Write to mpv table
+-                MPVLib.setPropertyString("user-data/current-anime/anime-title", anime.title)
+-                MPVLib.setPropertyInt("user-data/current-anime/intro-length", getAnimeSkipIntroLength())
+-                MPVLib.setPropertyString(
+-                    "user-data/current-anime/category",
+-                    getAnimeCategories.await(anime.id).joinToString {
+-                        it.name
+-                    },
+-                )
++                // Resolve database data off Main; serialize native writes with Activity teardown.
++                val categories = getAnimeCategories.await(anime.id).joinToString { it.name }
++                withUIContext {
++                    if (activity.canHandleNativeCallbacks()) {
++                        MPVLib.setPropertyString("user-data/current-anime/anime-title", anime.title)
++                        MPVLib.setPropertyInt("user-data/current-anime/intro-length", getAnimeSkipIntroLength())
++                        MPVLib.setPropertyString("user-data/current-anime/category", categories)
++                    }
++                }
+ 
+                 val currentEp = currentEpisode.value
+                     ?: throw ExceptionWithStringResource("No episode loaded", AYMR.strings.no_episode_loaded)
+@@ -1335,14 +1339,19 @@ class PlayerViewModel @JvmOverloads constructor(
+                 Pair(defaultResult, Result.success(false))
+             }
+         } catch (e: Throwable) {
++            if (e is CancellationException) throw e
+             Pair(defaultResult, Result.failure(e))
+         }
+     }
+ 
+-    private fun updateEpisode(episode: Episode) {
++    private suspend fun updateEpisode(episode: Episode) {
+         mediaTitle.update { _ -> episode.name }
+         _isEpisodeOnline.update { _ -> isEpisodeOnline() == true }
+-        MPVLib.setPropertyDouble("user-data/current-anime/episode-number", episode.episode_number.toDouble())
++        withUIContext {
++            if (activity.canHandleNativeCallbacks()) {
++                MPVLib.setPropertyDouble("user-data/current-anime/episode-number", episode.episode_number.toDouble())
++            }
++        }
+     }
+ 
+     private fun initEpisodeList(anime: Anime): List<Episode> {
+@@ -1469,7 +1478,8 @@ class PlayerViewModel @JvmOverloads constructor(
+     }
+ 
+     private suspend fun loadVideo(source: AnimeSource?, video: Video, hosterIndex: Int, videoIndex: Int): Boolean {
+-        val selectedHosterState = (_hosterState.value[hosterIndex] as? HosterState.Ready) ?: return false
++        val requestedEpisode = currentEpisode.value?.id ?: return false
++        val selectedHosterState = (_hosterState.value.getOrNull(hosterIndex) as? HosterState.Ready) ?: return false
+         updateIsLoadingEpisode(true)
+ 
+         val oldSelectedIndex = _selectedHosterVideoIndex.value
+@@ -1480,9 +1490,17 @@ class PlayerViewModel @JvmOverloads constructor(
+             selectedHosterState.getChangedAt(videoIndex, video, Video.State.LOAD_VIDEO),
+         )
+ 
+-        // Pause until everything has loaded
+-        updatePausedState()
+-        pause()
++        // Pause on Main: native operations must not race Activity destruction on IO.
++        val canPrepare = withUIContext {
++            if (!activity.canHandleNativeCallbacks()) {
++                false
++            } else {
++                updatePausedState()
++                pause()
++                true
++            }
++        }
++        if (!canPrepare) return false
+ 
+         val resolvedVideo = if (selectedHosterState.videoState[videoIndex] != Video.State.READY) {
+             HosterLoader.getResolvedVideo(source, video)
+@@ -1490,6 +1508,9 @@ class PlayerViewModel @JvmOverloads constructor(
+             video
+         }
+ 
++        currentCoroutineContext().ensureActive()
++        if (currentEpisode.value?.id != requestedEpisode) return false
++
+         if (resolvedVideo == null || resolvedVideo.videoUrl.isEmpty()) {
+             if (currentVideo.value == null) {
+                 _hosterState.updateAt(
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlaybackRequestGateTest.kt b/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlaybackRequestGateTest.kt
+new file mode 100644
+index 0000000..a959879
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlaybackRequestGateTest.kt
+@@ -0,0 +1,38 @@
++package eu.kanade.tachiyomi.ui.player
++
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class PlaybackRequestGateTest {
++    @Test
++    fun newerVideoSupersedesEarlierResolution() {
++        val gate = PlaybackRequestGate()
++        val earlier = gate.begin()
++        val latest = gate.begin()
++        assertFalse(gate.isCurrent(earlier))
++        assertTrue(gate.isCurrent(latest))
++    }
++
++    @Test
++    fun teardownInvalidatesPendingResolution() {
++        val gate = PlaybackRequestGate()
++        val request = gate.begin()
++        gate.invalidate()
++        assertFalse(gate.isCurrent(request))
++    }
++
++    @Test
++    fun rapidLockAndNewPlaybackNeverReviveOldRequest() {
++        val gate = PlaybackRequestGate()
++        val old = gate.begin()
++        repeat(50) {
++            gate.invalidate()
++            val request = gate.begin()
++            assertFalse(gate.isCurrent(old))
++            assertTrue(gate.isCurrent(request))
++            gate.invalidate()
++            assertFalse(gate.isCurrent(request))
++        }
++    }
++}

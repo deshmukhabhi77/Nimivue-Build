@@ -1,0 +1,18 @@
+{
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackRequestGate.kt": {
+    "before": null,
+    "after": "56b49d87e65737a053029d764b170d3534e20b730556bdf928eda45ab284ab6f"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt": {
+    "before": "bf59819a0d128707f258b457cbb6b048f479876c04a69ea95df16d605d8380ed",
+    "after": "e24153ce8bd174892e1dc3fd05dd7046342b9c4d5ae97b4aed786021b1b974e9"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt": {
+    "before": "66b8629c8400a135fcb55fdd4748c4549028dde852af0911e49bd3f452aa71c2",
+    "after": "82b77fcac6805e88889ee36ead2d3a6753386d73b357bc025e529d7e862f81d9"
+  },
+  "app/src/test/java/eu/kanade/tachiyomi/ui/player/PlaybackRequestGateTest.kt": {
+    "before": null,
+    "after": "d52db3ae93fea4956c2982eca631e7335f16e69113088d0a16028cbcb85258e0"
+  }
+}
