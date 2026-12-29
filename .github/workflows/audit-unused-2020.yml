@@ -1,0 +1,22 @@
+name: NimiVue 2020 unused component inventory (read only)
+on:
+  push:
+    branches: [audit-unused-2020]
+    paths:
+      - '.github/workflows/audit-unused-2020.yml'
+      - 'scripts/audit_unused_2020.py'
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.repository == 'deshmukhabhi77/Nimivue-Build' && github.ref == 'refs/heads/audit-unused-2020'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reconstruct exact public build 2019 source
+        run: python3 scripts/prepare_source.py
+      - name: Inventory candidate references
+        run: python3 scripts/audit_unused_2020.py
