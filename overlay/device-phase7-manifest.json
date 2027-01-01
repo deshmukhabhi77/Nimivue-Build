@@ -1,0 +1,26 @@
+{
+  "app/build.gradle.kts": {
+    "after": "76d73f5d58d265edd10838ea13cbf13988b545df5ac95e9f808f375e2b35a340",
+    "before": "3598ebb01a9af921992140be6eb3ef44f9d75d8a5e71beefb6817ba5647f06c8"
+  },
+  "app/src/debug/res/values/lab_brand.xml": {
+    "after": "7f3ea98cdcfceccbb3f33bb9ee58ceb2a07e46089f1c8557f00a3d9e48e137a8",
+    "before": "2273ebb40a0f30c0886d9ec4142cf3f42f0cccba1ca100e398a76c83939c2a26"
+  },
+  "app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueUpdatesScreen.kt": {
+    "after": "6ff5d8300e7c7f9ffc547fcd8b69df5c916ad0cb83705faadfc8a855cbfe5dbb",
+    "before": "a3ab6f8d5d94c948e2c875e8e6139dcf27d2bda2c1aa84bf5a31da5f4c2fbc75"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/di/AppModule.kt": {
+    "after": "a14ab18fea5b4972d46dd84116c83f93e87d80b7c3eba35f6f0279cd358e2fd6",
+    "before": "b3b65ae2fdfd271b0fae78a2f604c2f87d86cbf53094d5257a43fdf6faa25b4a"
+  },
+  "app/src/main/res/values/nimivue_20_design.xml": {
+    "after": "0d90b0fcfb8fdc3f7e0d7d880f1290365337a2a9661452c7573d2d9bc83ab0ff",
+    "before": "aa5d84ab21319156154d3e5c54fa0e1c6d55a9295ab7f95b25782a9dec6e1dd6"
+  },
+  "core/common/src/main/java/tachiyomi/core/common/storage/AndroidStorageFolderProvider.kt": {
+    "after": "fb997d86ab3a35f9db963f5f6c100818b1fd5f3b8e4d8623b7c67438df93da0b",
+    "before": "f7b57ab81a12a8fd48740ff45279f227afe9f7bfaee31a342d8311df1c26fd0a"
+  }
+}

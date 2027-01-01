@@ -1,0 +1,151 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index e4f4c93..d45dfb7 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -35,6 +35,7 @@ android {
+         buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLastCommitTime = false)}\"")
+         // The inherited Aniyomi updater must never install a differently signed app.
+         buildConfigField("boolean", "UPDATER_ENABLED", "false")
++        buildConfigField("boolean", "NIMIVUE_DEVICE_TEST", "false")
+ 
+         // Put these fields in acra.properties
+         // val acraProperties = Properties()
+@@ -54,6 +55,8 @@ android {
+     val labOptimized = project.hasProperty("lab-optimized")
+     val continuityRc = labOptimized && project.hasProperty("nimivue-continuity-rc")
+     val fastUiBuild = continuityRc && project.hasProperty("nimivue-fast-ui")
++    val deviceTest = project.hasProperty("nimivue-device-test")
++    require(!deviceTest || continuityRc && !fastUiBuild) { "Device test requires the optimized continuity preview" }
+ 
+     buildTypes {
+         val debug by getting {
+@@ -81,13 +84,22 @@ android {
+             }
+ 
+             // Keep test builds separate from both Nimivue production and Aniyomi.
+-            applicationIdSuffix = if (labOptimized) ".beta" else ".debug"
++            applicationIdSuffix = when {
++                deviceTest -> ".phase7"
++                labOptimized -> ".beta"
++                else -> ".debug"
++            }
+             isDebuggable = false
+             manifestPlaceholders["nimivueDisplayLabel"] =
+-                if (continuityRc) "@string/app_name" else "@string/lab_app_name"
++                when {
++                    deviceTest -> "@string/nimivue_device_test_name"
++                    continuityRc -> "@string/app_name"
++                    else -> "@string/lab_app_name"
++                }
+ 
+             versionNameSuffix = if (continuityRc) "" else "-beta.${getCommitCount()}"
+             signingConfig = debug.signingConfig
++            buildConfigField("boolean", "NIMIVUE_DEVICE_TEST", deviceTest.toString())
+ 
+             matchingFallbacks.addAll(commonMatchingFallbacks)
+ 
+@@ -118,9 +130,9 @@ android {
+     splits {
+         abi {
+             isEnable = true
+-            isUniversalApk = !fastUiBuild
++            isUniversalApk = !fastUiBuild && !deviceTest
+             reset()
+-            if (fastUiBuild) {
++            if (fastUiBuild || deviceTest) {
+                 include("arm64-v8a")
+             } else {
+                 include("arm64-v8a", "x86_64")
+@@ -132,7 +144,7 @@ android {
+         jniLibs {
+             // Experiment 17.10: exclude legacy 32-bit payloads in every packaged variant.
+             excludes += setOf("lib/armeabi-v7a/**", "lib/x86/**")
+-            if (fastUiBuild) {
++            if (fastUiBuild || deviceTest) {
+                 excludes += "lib/x86_64/**"
+             }
+             keepDebugSymbols += listOf(
+diff --git a/app/src/debug/res/values/lab_brand.xml b/app/src/debug/res/values/lab_brand.xml
+index 3b6ce05..14053f6 100644
+--- a/app/src/debug/res/values/lab_brand.xml
++++ b/app/src/debug/res/values/lab_brand.xml
+@@ -1,4 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+     <string name="lab_app_name" translatable="false">Nimivue Beta</string>
++    <string name="nimivue_device_test_name" translatable="false">Nimivue Test</string>
+ </resources>
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueUpdatesScreen.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueUpdatesScreen.kt
+index c2e1a9a..97addfe 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueUpdatesScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueUpdatesScreen.kt
+@@ -25,6 +25,28 @@ import tachiyomi.presentation.core.components.material.Scaffold
+ class NimivueUpdatesScreen : Screen() {
+     @Composable
+     override fun Content() {
++        if (BuildConfig.NIMIVUE_DEVICE_TEST) {
++            val navigator = LocalNavigator.currentOrThrow
++            Scaffold(
++                topBar = {
++                    AppBar(
++                        title = stringResource(R.string.nimivue_beta_update_check),
++                        navigateUp = navigator::pop,
++                        scrollBehavior = it,
++                    )
++                },
++            ) { contentPadding ->
++                ScrollbarLazyColumn(contentPadding = contentPadding) {
++                    item {
++                        TextPreferenceWidget(
++                            title = stringResource(R.string.nimivue_device_test_updates_disabled),
++                            subtitle = BuildConfig.VERSION_NAME,
++                        )
++                    }
++                }
++            }
++            return
++        }
+         if (NimivueBetaUpdateClient.enabled) {
+             NimivueBetaUpdatesContent()
+             return
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/di/AppModule.kt b/app/src/main/java/eu/kanade/tachiyomi/di/AppModule.kt
+index 3107d52..2a637cf 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/di/AppModule.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/di/AppModule.kt
+@@ -220,7 +220,7 @@ class AppModule(val app: Application) : InjektModule {
+ 
+         addSingletonFactory { ImageSaver(app) }
+ 
+-        addSingletonFactory { AndroidStorageFolderProvider(app) }
++        addSingletonFactory { AndroidStorageFolderProvider(app, isolated = BuildConfig.NIMIVUE_DEVICE_TEST) }
+ 
+         addSingletonFactory { LocalMangaSourceFileSystem(get()) }
+         addSingletonFactory { LocalMangaCoverManager(app, get()) }
+diff --git a/app/src/main/res/values/nimivue_20_design.xml b/app/src/main/res/values/nimivue_20_design.xml
+index ee8e343..6e893db 100644
+--- a/app/src/main/res/values/nimivue_20_design.xml
++++ b/app/src/main/res/values/nimivue_20_design.xml
+@@ -4,4 +4,5 @@
+     <string name="nimivue_cinema_next">Next featured title</string>
+     <string name="nimivue_cinema_position">Featured title %1$d of %2$d</string>
+     <string name="nimivue_extension_install_failed">Installation failed</string>
++    <string name="nimivue_device_test_updates_disabled">This test build does not receive public OTA updates.</string>
+ </resources>
+diff --git a/core/common/src/main/java/tachiyomi/core/common/storage/AndroidStorageFolderProvider.kt b/core/common/src/main/java/tachiyomi/core/common/storage/AndroidStorageFolderProvider.kt
+index 0c0ef65..9f01eaa 100644
+--- a/core/common/src/main/java/tachiyomi/core/common/storage/AndroidStorageFolderProvider.kt
++++ b/core/common/src/main/java/tachiyomi/core/common/storage/AndroidStorageFolderProvider.kt
+@@ -9,9 +9,13 @@ import java.io.File
+ 
+ class AndroidStorageFolderProvider(
+     private val context: Context,
++    private val isolated: Boolean = false,
+ ) : FolderProvider {
+ 
+     override fun directory(): File {
++        if (isolated) {
++            return File(context.getExternalFilesDir(null) ?: context.filesDir, "test-storage")
++        }
+         return File(
+             Environment.getExternalStorageDirectory().absolutePath +
+                 File.separator +
