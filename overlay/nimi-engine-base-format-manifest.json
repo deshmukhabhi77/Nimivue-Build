@@ -1,0 +1,14 @@
+{
+  "app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt": {
+    "before": "18705f7861a492f6b1ba01ac59b6775bed78809a989bbca48d290ef20c6d4273",
+    "after": "9977c03923147fd7adfd30d64661e750100fde0d8748eb66fcffcf95f69090a1"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdatePolicy.kt": {
+    "before": "ff59df45291139581bc087d73395071e4d13bfb4d160feae776d3ddaaccfc19f",
+    "after": "a7c430f542088a6877db3b7ca146c2e45d93cb12363b60328aeed98a12f98216"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt": {
+    "before": "22221646c627c5ff6b7da5c0476b6a9a09e42be3dc4bca64d7479d31941c797f",
+    "after": "24633258272116271180b28dd8a10da71352c22dfb2ff6552ac234b886691f99"
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "app/src/main/java/eu/kanade/presentation/more/settings/screen/NimiEngineCard.kt": {
+    "before": "d7ca28ddfbd47f373bc7e54460b6edb23ea1f85e63741ba7c81cb98b85df4789",
+    "after": "2a6973721ba3c93098512f11d7c4639cfa69f6ec051d202af8a862c05ffdd535"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/App.kt": {
+    "before": "e3fee74a5a6802d5b981185d73b68c3a58b122de048dde526b657b9fb008cdcd",
+    "after": "fcb482f86fbf893cccd20e7234d5305927fa16c284e60f4a778e9728357b4b0b"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/data/engine/BoundedSourceSearch.kt": {
+    "before": null,
+    "after": "646052b005febd56a9749a7caf421c0860325215deb03721f495298affaf770c"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/data/engine/NimiEngine.kt": {
+    "before": "2b0425ce65cd05bc56ad4955ea08823070e808a91c4e8998d0916fc86fa2e4a3",
+    "after": "0d60a41eb4f06297321a62d9c40d25160a6a2c9f28fcdcceede85e22191bab12"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt": {
+    "before": "4c7c1afe1003fece971cb3f4900e523e805956086ef2ec081e3ae42e676447b6",
+    "after": "8ce4542198da64ead1a1778985efb9acfa634cb7bdf9eacbcdd382591ebe674a"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt": {
+    "before": "0402ca9d8caaaf21a442b908261f8491b31a2dd811a65d6a739ab63b097f5cb7",
+    "after": "859a48a84ec36e48bd49870c94c571b8bcb517aa2a7320a6dcaeea1087b5f162"
+  },
+  "app/src/main/res/values/nimivue_engine.xml": {
+    "before": "b906b9987466adf2d29bdbc34a18403df98c581b5dab254cb9257461605bd123",
+    "after": "63bc4821300f7c455c3b2ddc12579a1e49e778789172fbc3daa02eff8bd08830"
+  },
+  "app/src/test/java/eu/kanade/tachiyomi/data/engine/BoundedSourceSearchTest.kt": {
+    "before": null,
+    "after": "650a17285e2f0d350f77c271d69c06e9034a6c00107dca8acf7ce9679559bd50"
+  },
+  "app/src/test/java/eu/kanade/tachiyomi/data/engine/NimiEngineTest.kt": {
+    "before": "55bb5047092265773ee0ba5149c18a0eb0adb253017c50a56df478eabd3b560e",
+    "after": "64222432aff25047aeaa7892a139bdb8a7a5430fd5ef2609463b9da80a0e90a5"
+  }
+}

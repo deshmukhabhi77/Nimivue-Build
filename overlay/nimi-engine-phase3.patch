@@ -1,0 +1,445 @@
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/NimiEngineCard.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/NimiEngineCard.kt
+index ca201bf..bc0d002 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/NimiEngineCard.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/NimiEngineCard.kt
+@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.dp
+ import eu.kanade.presentation.nimivue.rememberNimivuePalette
+ import eu.kanade.tachiyomi.R
++import eu.kanade.tachiyomi.data.engine.EngineLimits
+ import eu.kanade.tachiyomi.data.engine.EngineMode
+ import eu.kanade.tachiyomi.data.engine.NimiEngine
+ import eu.kanade.tachiyomi.util.system.DeviceUtil
+@@ -176,7 +177,11 @@ private fun EngineOptions(choice: EngineMode, onSelect: (EngineMode) -> Unit) {
+             Text(stringResource(message), style = MaterialTheme.typography.labelLarge)
+         }
+         Text(
+-            text = stringResource(R.string.nimi_engine_limits, limits.searchSlots, limits.cachePercent),
++            text = stringResource(
++                R.string.nimi_engine_limits,
++                limits.searchSlots,
++                (NimiEngine.coverCacheBytes(context, limits) / EngineLimits.MEBIBYTE).toInt(),
++            ),
+             style = MaterialTheme.typography.labelLarge,
+         )
+         Text(stringResource(R.string.nimi_engine_hint), style = MaterialTheme.typography.bodySmall)
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/App.kt b/app/src/main/java/eu/kanade/tachiyomi/App.kt
+index 38a5305..00d2920 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/App.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/App.kt
+@@ -216,7 +216,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
+             val limits = NimiEngine.limits(NimiEngine.mode(context), lowRamDevice, NimiEngine.batterySaver(context))
+             memoryCache {
+                 MemoryCache.Builder()
+-                    .maxSizePercent(context, limits.cachePercent / 100.0)
++                    .maxSizeBytes(NimiEngine.coverCacheBytes(context, limits))
+                     .build()
+             }
+             crossfade((limits.fadeMillis * this@App.animatorDurationScale).toInt())
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/engine/BoundedSourceSearch.kt b/app/src/main/java/eu/kanade/tachiyomi/data/engine/BoundedSourceSearch.kt
+new file mode 100644
+index 0000000..2aecf59
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/engine/BoundedSourceSearch.kt
+@@ -0,0 +1,29 @@
++package eu.kanade.tachiyomi.data.engine
++
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.ensureActive
++import kotlinx.coroutines.launch
++import java.util.concurrent.atomic.AtomicInteger
++
++/** Bounds the entire request, conversion and result publication pipeline, not just network calls. */
++internal object BoundedSourceSearch {
++    suspend fun <T> run(
++        sources: List<T>,
++        slots: Int,
++        search: suspend CoroutineScope.(T) -> Unit,
++    ) = coroutineScope {
++        require(slots > 0)
++        val nextIndex = AtomicInteger()
++        repeat(minOf(sources.size, slots)) {
++            launch {
++                while (true) {
++                    ensureActive()
++                    val index = nextIndex.getAndIncrement()
++                    if (index >= sources.size) break
++                    search(sources[index])
++                }
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/engine/NimiEngine.kt b/app/src/main/java/eu/kanade/tachiyomi/data/engine/NimiEngine.kt
+index 6f123cc..e46bcb1 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/engine/NimiEngine.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/engine/NimiEngine.kt
+@@ -1,6 +1,8 @@
+ package eu.kanade.tachiyomi.data.engine
+ 
++import android.app.ActivityManager
+ import android.content.Context
++import android.content.pm.ApplicationInfo
+ import android.os.PowerManager
+ import eu.kanade.tachiyomi.util.system.DeviceUtil
+ 
+@@ -16,7 +18,18 @@ internal data class EngineLimits(
+     val decodeWorkers: Int,
+     val searchSlots: Int,
+     val fadeMillis: Int,
+-)
++    val cacheCapMiB: Int,
++) {
++    fun coverCacheBytes(heapBytes: Long): Long {
++        // Keep the original percentage budget, but do not let a large app heap inflate the cover cache.
++        val fraction = heapBytes.coerceAtLeast(0) / 100L * cachePercent
++        return minOf(fraction, cacheCapMiB * MEBIBYTE).coerceAtLeast(1L)
++    }
++
++    companion object {
++        const val MEBIBYTE = 1024L * 1024L
++    }
++}
+ 
+ /** Cover and source-search performance only; never controls native video playback. */
+ internal object NimiEngine {
+@@ -37,12 +50,21 @@ internal object NimiEngine {
+     fun current(context: Context): EngineLimits =
+         limits(mode(context), DeviceUtil.isLowRamDevice(context), batterySaver(context))
+ 
++    fun coverCacheBytes(context: Context, limits: EngineLimits): Long {
++        val runtimeHeap = Runtime.getRuntime().maxMemory()
++        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
++        val largeHeap = context.applicationInfo.flags and ApplicationInfo.FLAG_LARGE_HEAP != 0
++        val memoryClass = if (largeHeap) manager?.largeMemoryClass else manager?.memoryClass
++        val configuredHeap = memoryClass?.takeIf { it > 0 }?.times(EngineLimits.MEBIBYTE) ?: runtimeHeap
++        return limits.coverCacheBytes(minOf(configuredHeap, runtimeHeap))
++    }
++
+     fun limits(mode: EngineMode, lowRam: Boolean, powerSave: Boolean): EngineLimits {
+         return when {
+-            lowRam -> EngineLimits(5, 2, 1, 1, 0)
+-            powerSave || mode == EngineMode.ECO -> EngineLimits(6, 3, 1, 2, 0)
+-            mode == EngineMode.TURBO -> EngineLimits(15, 6, 2, 4, 80)
+-            else -> EngineLimits(10, 4, 2, 3, 100)
++            lowRam -> EngineLimits(5, 2, 1, 1, 0, 12)
++            powerSave || mode == EngineMode.ECO -> EngineLimits(6, 3, 1, 2, 0, 16)
++            mode == EngineMode.TURBO -> EngineLimits(15, 6, 2, 4, 80, 48)
++            else -> EngineLimits(10, 4, 2, 3, 100, 32)
+         }
+     }
+ }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt
+index ae605d7..7f5324a 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/source/globalsearch/AnimeSearchScreenModel.kt
+@@ -11,6 +11,7 @@ import cafe.adriel.voyager.core.model.screenModelScope
+ import eu.kanade.domain.entries.anime.model.toDomainAnime
+ import eu.kanade.domain.source.service.SourcePreferences
+ import eu.kanade.tachiyomi.animesource.AnimeSource
++import eu.kanade.tachiyomi.data.engine.BoundedSourceSearch
+ import eu.kanade.tachiyomi.data.engine.NimiEngine
+ import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
+ import kotlinx.collections.immutable.PersistentMap
+@@ -19,15 +20,11 @@ import kotlinx.collections.immutable.persistentMapOf
+ import kotlinx.collections.immutable.toPersistentMap
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.Job
+-import kotlinx.coroutines.async
+-import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.flow.collectLatest
+ import kotlinx.coroutines.flow.filterNotNull
+ import kotlinx.coroutines.flow.update
+-import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.sync.Semaphore
+-import kotlinx.coroutines.sync.withPermit
+ import tachiyomi.core.common.preference.toggle
+ import tachiyomi.domain.entries.anime.interactor.GetAnime
+ import tachiyomi.domain.entries.anime.interactor.NetworkToLocalAnime
+@@ -153,32 +150,28 @@ abstract class AnimeSearchScreenModel(
+         }
+ 
+         searchJob = screenModelScope.launch(Dispatchers.IO) {
+-            val permits = Semaphore(NimiEngine.current(Injekt.get<Application>()).searchSlots)
+-            sources.map { source ->
+-                async {
+-                    if (state.value.items[source] !is AnimeSearchItemResult.Loading) {
+-                        return@async
+-                    }
+-                    try {
+-                        val page = permits.withPermit {
+-                            source.getSearchAnime(1, query, source.getFilterList())
+-                        }
+-
+-                        val titles = page.animes.map {
+-                            networkToLocalAnime.await(it.toDomainAnime(source.id))
+-                        }
+-
+-                        if (isActive) {
+-                            updateItem(source, AnimeSearchItemResult.Success(titles))
+-                        }
+-                    } catch (e: Exception) {
+-                        if (isActive) {
+-                            updateItem(source, AnimeSearchItemResult.Error(e))
+-                        }
++            val slots = NimiEngine.current(Injekt.get<Application>()).searchSlots
++            BoundedSourceSearch.run(sources, slots) { source ->
++                if (state.value.items[source] !is AnimeSearchItemResult.Loading) {
++                    return@run
++                }
++                try {
++                    val page = source.getSearchAnime(1, query, source.getFilterList())
++                    ensureActive()
++
++                    val titles = page.animes.map {
++                        ensureActive()
++                        networkToLocalAnime.await(it.toDomainAnime(source.id))
+                     }
++
++                    ensureActive()
++                    updateItem(source, AnimeSearchItemResult.Success(titles))
++                } catch (e: Exception) {
++                    // A cancelled query must stop; a source-local failure still becomes a result.
++                    ensureActive()
++                    updateItem(source, AnimeSearchItemResult.Error(e))
+                 }
+             }
+-                .awaitAll()
+         }
+     }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt
+index 387cb79..506c9b5 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/source/globalsearch/MangaSearchScreenModel.kt
+@@ -10,6 +10,7 @@ import cafe.adriel.voyager.core.model.StateScreenModel
+ import cafe.adriel.voyager.core.model.screenModelScope
+ import eu.kanade.domain.entries.manga.model.toDomainManga
+ import eu.kanade.domain.source.service.SourcePreferences
++import eu.kanade.tachiyomi.data.engine.BoundedSourceSearch
+ import eu.kanade.tachiyomi.data.engine.NimiEngine
+ import eu.kanade.tachiyomi.extension.manga.MangaExtensionManager
+ import eu.kanade.tachiyomi.source.CatalogueSource
+@@ -19,15 +20,11 @@ import kotlinx.collections.immutable.persistentMapOf
+ import kotlinx.collections.immutable.toPersistentMap
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.Job
+-import kotlinx.coroutines.async
+-import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.flow.collectLatest
+ import kotlinx.coroutines.flow.filterNotNull
+ import kotlinx.coroutines.flow.update
+-import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.sync.Semaphore
+-import kotlinx.coroutines.sync.withPermit
+ import tachiyomi.core.common.preference.toggle
+ import tachiyomi.domain.entries.manga.interactor.GetManga
+ import tachiyomi.domain.entries.manga.interactor.NetworkToLocalManga
+@@ -153,32 +150,28 @@ abstract class MangaSearchScreenModel(
+             )
+         }
+         searchJob = screenModelScope.launch(Dispatchers.IO) {
+-            val permits = Semaphore(NimiEngine.current(Injekt.get<Application>()).searchSlots)
+-            sources.map { source ->
+-                async {
+-                    if (state.value.items[source] !is MangaSearchItemResult.Loading) {
+-                        return@async
+-                    }
+-                    try {
+-                        val page = permits.withPermit {
+-                            source.getSearchManga(1, query, source.getFilterList())
+-                        }
+-
+-                        val titles = page.mangas.map {
+-                            networkToLocalManga.await(it.toDomainManga(source.id))
+-                        }
+-
+-                        if (isActive) {
+-                            updateItem(source, MangaSearchItemResult.Success(titles))
+-                        }
+-                    } catch (e: Exception) {
+-                        if (isActive) {
+-                            updateItem(source, MangaSearchItemResult.Error(e))
+-                        }
++            val slots = NimiEngine.current(Injekt.get<Application>()).searchSlots
++            BoundedSourceSearch.run(sources, slots) { source ->
++                if (state.value.items[source] !is MangaSearchItemResult.Loading) {
++                    return@run
++                }
++                try {
++                    val page = source.getSearchManga(1, query, source.getFilterList())
++                    ensureActive()
++
++                    val titles = page.mangas.map {
++                        ensureActive()
++                        networkToLocalManga.await(it.toDomainManga(source.id))
+                     }
++
++                    ensureActive()
++                    updateItem(source, MangaSearchItemResult.Success(titles))
++                } catch (e: Exception) {
++                    // A cancelled query must stop; a source-local failure still becomes a result.
++                    ensureActive()
++                    updateItem(source, MangaSearchItemResult.Error(e))
+                 }
+             }
+-                .awaitAll()
+         }
+     }
+ 
+diff --git a/app/src/main/res/values/nimivue_engine.xml b/app/src/main/res/values/nimivue_engine.xml
+index ceb2622..a3a3e24 100644
+--- a/app/src/main/res/values/nimivue_engine.xml
++++ b/app/src/main/res/values/nimivue_engine.xml
+@@ -8,7 +8,7 @@
+     <string name="nimi_engine_eco_info">Use less memory for covers and skip fades.</string>
+     <string name="nimi_engine_balanced_info">Balance cover caching with anime and manga searches.</string>
+     <string name="nimi_engine_turbo_info">Search more sources at once and keep more covers in memory.</string>
+-    <string name="nimi_engine_limits">Up to %1$d sources per search · %2$d%% image cache budget</string>
++    <string name="nimi_engine_limits">Up to %1$d parallel sources per search · %2$d MiB image cache budget</string>
+     <string name="nimi_engine_low_ram">Low memory limits apply on this device.</string>
+     <string name="nimi_engine_saver">Battery Saver temporarily applies Eco limits.</string>
+     <string name="nimi_engine_hint">Search limits apply to your next query. Restart Nimivue to apply cover settings. Video playback uses independent stability safeguards.</string>
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/data/engine/BoundedSourceSearchTest.kt b/app/src/test/java/eu/kanade/tachiyomi/data/engine/BoundedSourceSearchTest.kt
+new file mode 100644
+index 0000000..105e92c
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/tachiyomi/data/engine/BoundedSourceSearchTest.kt
+@@ -0,0 +1,81 @@
++package eu.kanade.tachiyomi.data.engine
++
++import kotlinx.coroutines.CompletableDeferred
++import kotlinx.coroutines.awaitCancellation
++import kotlinx.coroutines.cancelAndJoin
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.test.runCurrent
++import kotlinx.coroutines.test.runTest
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class BoundedSourceSearchTest {
++    @Test
++    fun boundsWholePipelineUntilConversionFinishes() = runTest {
++        val sources = (0 until 40).toList()
++        val conversionGate = CompletableDeferred<Unit>()
++        val started = mutableListOf<Int>()
++        val converted = mutableListOf<Int>()
++        var active = 0
++        var peak = 0
++        val job = launch {
++            BoundedSourceSearch.run(sources, 3) { source ->
++                started += source
++                active++
++                peak = maxOf(peak, active)
++                // The network result has arrived; the worker remains occupied during conversion.
++                conversionGate.await()
++                converted += source
++                active--
++            }
++        }
++        runCurrent()
++        assertEquals(listOf(0, 1, 2), started)
++        assertTrue(converted.isEmpty())
++        conversionGate.complete(Unit)
++        job.join()
++        assertEquals(3, peak)
++        assertEquals(sources, converted.sorted())
++        assertEquals(0, active)
++    }
++
++    @Test
++    fun cancellingQueryDoesNotStartQueuedSources() = runTest {
++        val started = mutableListOf<Int>()
++        val ended = mutableListOf<Int>()
++        val job = launch {
++            BoundedSourceSearch.run((0 until 50).toList(), 2) { source ->
++                started += source
++                try {
++                    awaitCancellation()
++                } finally {
++                    ended += source
++                }
++            }
++        }
++        runCurrent()
++        assertEquals(listOf(0, 1), started)
++        job.cancelAndJoin()
++        runCurrent()
++        assertEquals(listOf(0, 1), started)
++        assertEquals(started.sorted(), ended.sorted())
++    }
++
++    @Test
++    fun emptyAndSingleSourceDoNotAllocateUnneededWork() = runTest {
++        val processed = mutableListOf<Int>()
++        BoundedSourceSearch.run(emptyList<Int>(), 4) { processed += it }
++        assertTrue(processed.isEmpty())
++        BoundedSourceSearch.run(listOf(42), 4) { processed += it }
++        assertEquals(listOf(42), processed)
++    }
++
++    @Test
++    fun ecoProcessesEachSourceOnceWithOneSlot() = runTest {
++        val processed = mutableListOf<Int>()
++        val input = (0 until 100).toList()
++        BoundedSourceSearch.run(input, 1) { processed += it }
++        assertEquals(input, processed)
++    }
++}
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/data/engine/NimiEngineTest.kt b/app/src/test/java/eu/kanade/tachiyomi/data/engine/NimiEngineTest.kt
+index 904c7a6..0bcbfd6 100644
+--- a/app/src/test/java/eu/kanade/tachiyomi/data/engine/NimiEngineTest.kt
++++ b/app/src/test/java/eu/kanade/tachiyomi/data/engine/NimiEngineTest.kt
+@@ -34,7 +34,7 @@ class NimiEngineTest {
+         EngineMode.entries.forEach { mode ->
+             listOf(true, false).forEach { saver ->
+                 val limits = NimiEngine.limits(mode, lowRam = true, powerSave = saver)
+-                assertEquals(EngineLimits(5, 2, 1, 1, 0), limits)
++                assertEquals(EngineLimits(5, 2, 1, 1, 0, 12), limits)
+             }
+         }
+     }
+@@ -56,4 +56,37 @@ class NimiEngineTest {
+         assertEquals(0, limits.fadeMillis)
+         assertTrue(limits.cachePercent > 0)
+     }
++
++    @Test
++    fun absoluteCoverCacheBudgetsNeverGrowWithLargeHeaps() {
++        val mib = EngineLimits.MEBIBYTE
++        val normal = EngineMode.entries.map { NimiEngine.limits(it, lowRam = false, powerSave = false) }
++        assertEquals(listOf(16L, 32L, 48L), normal.map { it.coverCacheBytes(1024 * mib) / mib })
++        assertEquals(
++            12 * mib,
++            NimiEngine.limits(EngineMode.TURBO, lowRam = true, powerSave = false).coverCacheBytes(1024 * mib),
++        )
++        assertEquals(
++            16 * mib,
++            NimiEngine.limits(EngineMode.TURBO, lowRam = false, powerSave = true).coverCacheBytes(1024 * mib),
++        )
++    }
++
++    @Test
++    fun smallHeapRetainsOriginalPercentageBudget() {
++        for (mode in EngineMode.entries) {
++            for (heapMiB in listOf(32L, 64L, 128L, 256L, 512L, 1024L, 4096L)) {
++                for (lowRam in listOf(false, true)) {
++                    for (saver in listOf(false, true)) {
++                        val limits = NimiEngine.limits(mode, lowRam, saver)
++                        val heapBytes = heapMiB * EngineLimits.MEBIBYTE
++                        val cacheBytes = limits.coverCacheBytes(heapBytes)
++                        assertTrue(cacheBytes > 0)
++                        assertTrue(cacheBytes <= heapBytes * limits.cachePercent / 100L)
++                        assertTrue(cacheBytes <= limits.cacheCapMiB * EngineLimits.MEBIBYTE)
++                    }
++                }
++            }
++        }
++    }
+ }

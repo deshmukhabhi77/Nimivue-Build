@@ -1,0 +1,64 @@
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt
+index beaebef..1dbd440 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt
+@@ -243,18 +243,20 @@ internal object NimivueBetaUpdateClient {
+             updateFile(context, update).also { check(verified(context, update, it)) }
+         }
+         withContext(Dispatchers.Main.immediate) {
+-            check(NimivueOtaSelectionStore.runIfCurrent(context, selection) {
+-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+-                    !context.packageManager.canRequestPackageInstalls()
+-                ) {
+-                    context.startActivity(
+-                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
+-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+-                    )
+-                } else {
+-                    context.startActivity(installIntent(context, file))
+-                }
+-            })
++            check(
++                NimivueOtaSelectionStore.runIfCurrent(context, selection) {
++                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
++                        !context.packageManager.canRequestPackageInstalls()
++                    ) {
++                        context.startActivity(
++                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
++                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
++                        )
++                    } else {
++                        context.startActivity(installIntent(context, file))
++                    }
++                },
++            )
+         }
+     }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdatePolicy.kt b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdatePolicy.kt
+index 0487e39..43fabd0 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdatePolicy.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdatePolicy.kt
+@@ -103,7 +103,6 @@ internal data class NimivueBetaUpdate(
+             "${NimivueBetaUpdatePolicy.tag(versionCode, channel)}/$assetName"
+ }
+ 
+-
+ internal data class NimivueOtaAsset(
+     val name: String,
+     val size: Long,
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt
+index d2b8580..ab837b7 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt
+@@ -392,7 +392,9 @@ class NimivueBetaUpdateDownloadWorker(context: Context, params: WorkerParameters
+         val selection = selection() ?: return Result.failure()
+         if (!NimivueBetaUpdateClient.enabled ||
+             !NimivueOtaSelectionStore.isCurrent(applicationContext, selection)
+-        ) return Result.failure()
++        ) {
++            return Result.failure()
++        }
+         val version = inputData.getInt(NimivueBetaUpdateWork.KEY_VERSION, -1)
+         val resultData = workDataOf(
+             NimivueBetaUpdateWork.KEY_VERSION to version,
