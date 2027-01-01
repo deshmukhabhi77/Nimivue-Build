@@ -1,0 +1,120 @@
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
+index 629fa56..91ff98b 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
+@@ -166,6 +166,7 @@ class PlayerActivity : BaseActivity() {
+     private var videoLoadJob: Job? = null
+     private var episodeInitJob: Job? = null
+     private val videoRequests = PlaybackRequestGate()
++
+     @Volatile
+     private var nativeQueue: PlaybackNativeQueue? = null
+ 
+@@ -266,7 +267,8 @@ class PlayerActivity : BaseActivity() {
+         lockExit = screenLockExit,
+         exiting = player.isExiting,
+         finishing = isFinishing || isDestroyed,
+-    ) && !screenLocked()
++    ) &&
++        !screenLocked()
+ 
+     private fun releaseForScreenLock() {
+         if (screenLockExit || !playerReady || isFinishing || isDestroyed) return
+@@ -504,8 +506,10 @@ class PlayerActivity : BaseActivity() {
+         httpServer = null
+         // The relay may be waiting on network I/O. Stop it independently of the
+         // native worker and Activity lifecycle; neither Main nor MPV waits for it.
+-        if (relay != null) CoroutineScope(Dispatchers.IO).launch {
+-            stopRelay(relay)
++        if (relay != null) {
++            CoroutineScope(Dispatchers.IO).launch {
++                stopRelay(relay)
++            }
+         }
+ 
+         audioFocusRequest?.let {
+@@ -1283,7 +1287,9 @@ class PlayerActivity : BaseActivity() {
+                                 viewModel.pauseUnpause()
+                             }
+                             SingleActionGesture.Custom -> {
+-                                submitNative { MPVLib.command(arrayOf("keypress", CustomKeyCodes.MediaPrevious.keyCode)) }
++                                submitNative {
++                                    MPVLib.command(arrayOf("keypress", CustomKeyCodes.MediaPrevious.keyCode))
++                                }
+                             }
+ 
+                             SingleActionGesture.Switch -> viewModel.changeEpisode(true)
+@@ -1362,7 +1368,7 @@ class PlayerActivity : BaseActivity() {
+             viewModel.updateIsLoadingEpisode(true)
+             viewModel.updateIsLoadingHosters(true)
+             viewModel.cancelHosterVideoLinksJob()
+-        viewModel.cancelNativeMetadataJobs()
++            viewModel.cancelNativeMetadataJobs()
+ 
+             val pipEpisodeToasts = playerPreferences.pipEpisodeToasts().get()
+             val switchMethod = viewModel.loadEpisode(episodeId)
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
+index c387b28..db8ce01 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
+@@ -444,7 +444,12 @@ class PlayerViewModel @JvmOverloads constructor(
+                 }
+                 subTracks to audioTracks
+             }
+-            if (!activity.canHandleNativeCallbacks() || currentVideo.value !== video || currentEpisode.value?.id != episode) return@launch
++            if (!activity.canHandleNativeCallbacks() ||
++                currentVideo.value !== video ||
++                currentEpisode.value?.id != episode
++            ) {
++                return@launch
++            }
+             if (tracks == null) {
+                 if (!isLoadingTracks.value) onFinishLoadingTracks()
+                 return@launch
+@@ -500,7 +505,12 @@ class PlayerViewModel @JvmOverloads constructor(
+                     }
+                 }.sortedBy { it.start }
+             } ?: return@launch
+-            if (!activity.canHandleNativeCallbacks() || currentVideo.value !== video || currentEpisode.value?.id != episode) return@launch
++            if (!activity.canHandleNativeCallbacks() ||
++                currentVideo.value !== video ||
++                currentEpisode.value?.id != episode
++            ) {
++                return@launch
++            }
+             updateChapters(chapters)
+             onLoaded()
+         }
+@@ -771,12 +781,16 @@ class PlayerViewModel @JvmOverloads constructor(
+     }
+ 
+     fun seekBy(offset: Int, precise: Boolean = false) {
+-        activity.submitNative { MPVLib.command(arrayOf("seek", offset.toString(), if (precise) "relative+exact" else "relative")) }
++        activity.submitNative {
++            MPVLib.command(arrayOf("seek", offset.toString(), if (precise) "relative+exact" else "relative"))
++        }
+     }
+ 
+     fun seekTo(position: Int, precise: Boolean = true) {
+         if (position !in 0..(activity.player.duration ?: 0)) return
+-        activity.submitLatestNative("absolute-seek") { MPVLib.command(arrayOf("seek", position.toString(), if (precise) "absolute" else "absolute+keyframes")) }
++        activity.submitLatestNative("absolute-seek") {
++            MPVLib.command(arrayOf("seek", position.toString(), if (precise) "absolute" else "absolute+keyframes"))
++        }
+     }
+ 
+     fun changeBrightnessTo(
+@@ -1366,7 +1380,12 @@ class PlayerViewModel @JvmOverloads constructor(
+         _isEpisodeOnline.update { _ -> isEpisodeOnline() == true }
+         withUIContext {
+             if (activity.canHandleNativeCallbacks()) {
+-                activity.submitNative { MPVLib.setPropertyDouble("user-data/current-anime/episode-number", episode.episode_number.toDouble()) }
++                activity.submitNative {
++                    MPVLib.setPropertyDouble(
++                        "user-data/current-anime/episode-number",
++                        episode.episode_number.toDouble(),
++                    )
++                }
+             }
+         }
+     }

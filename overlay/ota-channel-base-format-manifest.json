@@ -1,0 +1,10 @@
+{
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt": {
+    "before": "19b06cea42e4ceb5ba79a9a0a00fccd94bfdd78709ce2638ff6073786bf9b7bc",
+    "after": "c7e48cf5df74d201b3cdf65187a46df014cada1ccb86ed3e075633b25028b517"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt": {
+    "before": "5a743098041cc0c143c7faf74dcc177007e3aa99c6bc76e047075930b60c817b",
+    "after": "1cdd8332c9216b5df1937705467185398ffe4c8a3f7c347fa18f755c7ba321dd"
+  }
+}

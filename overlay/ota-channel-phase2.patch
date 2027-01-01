@@ -1,0 +1,1237 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 9392d99..e4f4c93 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -26,6 +26,10 @@ android {
+         versionCode = providers.gradleProperty("nimivue-version-code").orNull?.toInt() ?: 133
+         versionName = providers.gradleProperty("nimivue-version").orNull ?: "1.0.0"
+ 
++        val otaDefaultChannel = providers.gradleProperty("nimivue-ota-default-channel").orNull ?: "beta"
++        require(otaDefaultChannel in setOf("beta", "stable")) { "Invalid Nimivue OTA default channel" }
++        buildConfigField("String", "NIMIVUE_OTA_DEFAULT_CHANNEL", "\"$otaDefaultChannel\"")
++
+         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
+         buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")
+         buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLastCommitTime = false)}\"")
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueBetaUpdatesContent.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueBetaUpdatesContent.kt
+index 754c979..f8321b2 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueBetaUpdatesContent.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueBetaUpdatesContent.kt
+@@ -38,6 +38,7 @@ import androidx.compose.runtime.DisposableEffect
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
++import androidx.compose.runtime.key
+ import androidx.compose.runtime.mutableIntStateOf
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+@@ -69,6 +70,8 @@ import eu.kanade.tachiyomi.data.updater.NimivueBetaUpdate
+ import eu.kanade.tachiyomi.data.updater.NimivueBetaUpdateClient
+ import eu.kanade.tachiyomi.data.updater.NimivueBetaUpdatePolicy
+ import eu.kanade.tachiyomi.data.updater.NimivueBetaUpdateWork
++import eu.kanade.tachiyomi.data.updater.NimivueOtaChannel
++import eu.kanade.tachiyomi.data.updater.NimivueOtaSelectionStore
+ import eu.kanade.tachiyomi.data.updater.NimivueOtaState
+ import eu.kanade.tachiyomi.data.updater.nimivueOtaState
+ import kotlinx.coroutines.CancellationException
+@@ -84,15 +87,17 @@ internal fun NimivueBetaUpdatesContent() {
+     val lifecycleOwner = LocalLifecycleOwner.current
+     val uriHandler = LocalUriHandler.current
+     val scope = rememberCoroutineScope()
++    var selection by remember(context) { mutableStateOf(NimivueOtaSelectionStore.current(context)) }
++    val selected = selection
+     var refresh by remember { mutableIntStateOf(0) }
+-    var checking by remember { mutableStateOf(true) }
+-    var checkFailed by remember { mutableStateOf(false) }
+-    var lastChecked by remember { mutableStateOf<Long?>(null) }
+-    var installFailed by remember { mutableStateOf(false) }
++    var checking by remember(selected) { mutableStateOf(true) }
++    var checkFailed by remember(selected) { mutableStateOf(false) }
++    var lastChecked by remember(selected) { mutableStateOf<Long?>(null) }
++    var installFailed by remember(selected) { mutableStateOf(false) }
+     var installing by remember { mutableStateOf(false) }
+-    var verifying by remember { mutableStateOf(false) }
+-    var verifiedDownload by remember { mutableStateOf<NimivueBetaUpdate?>(null) }
+-    var update by remember { mutableStateOf<NimivueBetaUpdate?>(null) }
++    var verifying by remember(selected) { mutableStateOf(false) }
++    var verifiedDownload by remember(selected) { mutableStateOf<NimivueBetaUpdate?>(null) }
++    var update by remember(selected) { mutableStateOf<NimivueBetaUpdate?>(null) }
+     var notificationsEnabled by remember { mutableStateOf(NimivueBetaUpdateWork.notificationsEnabled(context)) }
+     val permissionRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+         notificationsEnabled = NimivueBetaUpdateWork.notificationsEnabled(context)
+@@ -107,26 +112,27 @@ internal fun NimivueBetaUpdatesContent() {
+         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+     }
+ 
+-    val workFlow = remember(context) {
+-        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(NimivueBetaUpdateWork.DOWNLOAD_WORK)
++    val workFlow = remember(context, selected) {
++        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(NimivueBetaUpdateWork.downloadWork(selected))
+     }
+-    val workInfos by workFlow.collectAsState(initial = emptyList())
++    val workInfos = key(selected) { workFlow.collectAsState(initial = emptyList()).value }
+     val candidate = update
+     val activeWork = workInfos.firstOrNull { !it.state.isFinished }
+     val completedWork = workInfos.firstOrNull {
+-        it.outputData.getInt(NimivueBetaUpdateWork.KEY_VERSION, -1) == candidate?.versionCode
++        it.outputData.getString(NimivueBetaUpdateWork.KEY_SELECTION) == selected.key &&
++            it.outputData.getInt(NimivueBetaUpdateWork.KEY_VERSION, -1) == candidate?.versionCode
+     }
+ 
+-    LaunchedEffect(refresh) {
++    LaunchedEffect(selected, refresh) {
+         checking = true
+         checkFailed = false
+         installFailed = false
+         update = null
+         verifiedDownload = null
+         try {
+-            update = NimivueBetaUpdateClient.findLatest(context.applicationContext)
++            update = NimivueBetaUpdateClient.findLatest(context.applicationContext, selected)
+             lastChecked = System.currentTimeMillis()
+-            if (update == null) NimivueBetaUpdateWork.clearObsoleteNotifications(context)
++            if (update == null) NimivueBetaUpdateWork.clearObsoleteNotifications(context, selected)
+         } catch (e: CancellationException) {
+             throw e
+         } catch (_: Exception) {
+@@ -137,13 +143,13 @@ internal fun NimivueBetaUpdatesContent() {
+         }
+     }
+ 
+-    LaunchedEffect(candidate, activeWork?.state, completedWork?.state, refresh) {
++    LaunchedEffect(selected, candidate, activeWork?.state, completedWork?.state, refresh) {
+         verifiedDownload = null
+         verifying = candidate != null && activeWork == null
+         try {
+             if (candidate != null &&
+                 activeWork == null &&
+-                NimivueBetaUpdateClient.isVerifiedDownload(context, candidate)
++                NimivueBetaUpdateClient.isVerifiedDownload(context, candidate, selected)
+             ) {
+                 verifiedDownload = candidate
+             }
+@@ -197,6 +203,49 @@ internal fun NimivueBetaUpdatesContent() {
+         },
+     ) { contentPadding ->
+         ScrollbarLazyColumn(contentPadding = contentPadding) {
++            item {
++                Card(
++                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
++                    shape = RoundedCornerShape(22.dp),
++                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
++                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
++                ) {
++                    Column(
++                        modifier = Modifier.padding(20.dp),
++                        verticalArrangement = Arrangement.spacedBy(10.dp),
++                    ) {
++                        Text(stringResource(R.string.nimivue_ota_channel_title), style = MaterialTheme.typography.titleLarge)
++                        val channelName = stringResource(
++                            if (selected.channel == NimivueOtaChannel.Stable) {
++                                R.string.nimivue_ota_channel_stable
++                            } else {
++                                R.string.nimivue_ota_channel_beta
++                            },
++                        )
++                        Text(stringResource(R.string.nimivue_ota_channel_selected, channelName))
++                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                            OutlinedButton(
++                                onClick = {
++                                    selection = NimivueBetaUpdateWork.changeChannel(context, NimivueOtaChannel.Stable)
++                                },
++                                enabled = !installing && selected.channel != NimivueOtaChannel.Stable,
++                                modifier = Modifier.weight(1f),
++                            ) { Text(stringResource(R.string.nimivue_ota_channel_stable)) }
++                            OutlinedButton(
++                                onClick = {
++                                    selection = NimivueBetaUpdateWork.changeChannel(context, NimivueOtaChannel.Beta)
++                                },
++                                enabled = !installing && selected.channel != NimivueOtaChannel.Beta,
++                                modifier = Modifier.weight(1f),
++                            ) { Text(stringResource(R.string.nimivue_ota_channel_beta)) }
++                        }
++                        Text(
++                            stringResource(R.string.nimivue_ota_channel_note),
++                            style = MaterialTheme.typography.bodySmall,
++                        )
++                    }
++                }
++            }
+             item {
+                 Card(
+                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+@@ -311,14 +360,14 @@ internal fun NimivueBetaUpdatesContent() {
+                             NimivueOtaState.Available, NimivueOtaState.DownloadFailed -> {
+                                 Button(
+                                     onClick = {
+-                                        candidate?.let { NimivueBetaUpdateWork.download(context, it.versionCode) }
++                                        candidate?.let { NimivueBetaUpdateWork.download(context, it, selected) }
+                                     },
+                                     modifier = Modifier.fillMaxWidth(),
+                                 ) { Text(stringResource(R.string.nimivue_beta_update_download)) }
+                             }
+                             NimivueOtaState.Downloading -> {
+                                 OutlinedButton(
+-                                    onClick = { NimivueBetaUpdateWork.cancel(context) },
++                                    onClick = { NimivueBetaUpdateWork.cancel(context, selected) },
+                                     modifier = Modifier.fillMaxWidth(),
+                                 ) { Text(stringResource(R.string.nimivue_beta_update_cancel)) }
+                             }
+@@ -334,7 +383,7 @@ internal fun NimivueBetaUpdatesContent() {
+                                                 installing = true
+                                                 installFailed = false
+                                                 try {
+-                                                    NimivueBetaUpdateClient.install(context, it)
++                                                    NimivueBetaUpdateClient.install(context, it, selected)
+                                                 } catch (e: CancellationException) {
+                                                     throw e
+                                                 } catch (_: Exception) {
+@@ -373,7 +422,7 @@ internal fun NimivueBetaUpdatesContent() {
+                                 onClick = {
+                                     uriHandler.openUri(
+                                         "https://github.com/${NimivueBetaUpdatePolicy.REPOSITORY}/releases/tag/" +
+-                                            NimivueBetaUpdatePolicy.tag(candidate.versionCode),
++                                            NimivueBetaUpdatePolicy.tag(candidate.versionCode, selected.channel),
+                                     )
+                                 },
+                                 modifier = Modifier.fillMaxWidth(),
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt
+index a38a280..b36f1ff 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt
+@@ -50,23 +50,48 @@ internal object NimivueBetaUpdateClient {
+             .build()
+     }
+ 
+-    suspend fun findLatest(context: Context): NimivueBetaUpdate? = withContext(Dispatchers.IO) {
+-        val installedVersion = verifyInstalled(context)
+-        val json = checkNotNull(readMetadata("${NimivueBetaUpdatePolicy.RELEASES_API}?per_page=30"))
+-        val releases = JSONArray(json)
+-        (0 until releases.length()).mapNotNull { index ->
+-            releases.optJSONObject(index)?.let { parseRelease(it, installedVersion) }
+-        }.maxByOrNull { it.versionCode }
+-    }
++    suspend fun findLatest(context: Context, selection: NimivueOtaSelection): NimivueBetaUpdate? =
++        withContext(Dispatchers.IO) {
++            requireCurrent(context, selection)
++            val installedVersion = verifyInstalled(context)
++            val json = checkNotNull(readMetadata("${NimivueBetaUpdatePolicy.RELEASES_API}?per_page=30"))
++            val releases = JSONArray(json)
++            val candidates = (0 until releases.length()).mapNotNull { index ->
++                releases.optJSONObject(index)?.let { parseRelease(it, installedVersion, selection.channel) }
++            }
++            // Stable releases can be buried beneath many beta releases. Also check GitHub's latest
++            // production release, applying the same exact tag, flag, ABI and version checks.
++            val latestStable = if (selection.channel == NimivueOtaChannel.Stable) {
++                readMetadata("${NimivueBetaUpdatePolicy.RELEASES_API}/latest")?.let {
++                    parseRelease(JSONObject(it), installedVersion, selection.channel)
++                }
++            } else {
++                null
++            }
++            requireCurrent(context, selection)
++            (candidates + listOfNotNull(latestStable)).maxByOrNull { it.versionCode }
++        }
+ 
+-    suspend fun findVersion(context: Context, versionCode: Int): NimivueBetaUpdate? = withContext(Dispatchers.IO) {
++    suspend fun findVersion(
++        context: Context,
++        versionCode: Int,
++        selection: NimivueOtaSelection,
++    ): NimivueBetaUpdate? = withContext(Dispatchers.IO) {
++        requireCurrent(context, selection)
+         val installedVersion = verifyInstalled(context)
+-        if (versionCode < NimivueBetaUpdatePolicy.MIN_VERSION || versionCode <= installedVersion) {
++        if (versionCode < selection.channel.minVersion || versionCode <= installedVersion) {
+             return@withContext null
+         }
+-        val tag = NimivueBetaUpdatePolicy.tag(versionCode)
++        val tag = NimivueBetaUpdatePolicy.tag(versionCode, selection.channel)
+         val json = readMetadata("${NimivueBetaUpdatePolicy.RELEASES_API}/tags/$tag") ?: return@withContext null
+-        parseRelease(JSONObject(json), installedVersion)?.takeIf { it.versionCode == versionCode }
++        val update = parseRelease(JSONObject(json), installedVersion, selection.channel)
++            ?.takeIf { it.versionCode == versionCode }
++        requireCurrent(context, selection)
++        update
++    }
++
++    private fun requireCurrent(context: Context, selection: NimivueOtaSelection) {
++        check(NimivueOtaSelectionStore.isCurrent(context, selection))
+     }
+ 
+     private suspend fun readMetadata(url: String): String? {
+@@ -84,28 +109,35 @@ internal object NimivueBetaUpdateClient {
+         }
+     }
+ 
+-    private fun parseRelease(release: JSONObject, installedVersion: Long): NimivueBetaUpdate? {
+-        if (release.optBoolean("draft", true) || !release.optBoolean("prerelease", false)) return null
+-        val version = NimivueBetaUpdatePolicy.versionFromTag(release.optString("tag_name")) ?: return null
+-        if (version <= installedVersion) return null
++    private fun parseRelease(
++        release: JSONObject,
++        installedVersion: Long,
++        channel: NimivueOtaChannel,
++    ): NimivueBetaUpdate? {
++        val version = NimivueBetaUpdatePolicy.releaseVersion(
++            channel = channel,
++            tag = release.optString("tag_name"),
++            draft = release.opt("draft") as? Boolean,
++            prerelease = release.opt("prerelease") as? Boolean,
++            installedVersion = installedVersion,
++        ) ?: return null
+         val assets = release.optJSONArray("assets") ?: return null
+-        val names = NimivueBetaUpdatePolicy.assetNames(Build.SUPPORTED_ABIS.toList())
+-        for (name in names) {
+-            val matching = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
+-                .filter { it.optString("name") == name }
+-            val asset = matching.singleOrNull() ?: continue
+-            if (asset.optString("state") != "uploaded") continue
+-            val size = asset.optLong("size", -1L)
+-            if (!NimivueBetaUpdatePolicy.validSize(size)) continue
+-            val digest = NimivueBetaUpdatePolicy.sha256FromDigest(asset.optString("digest")) ?: continue
+-            return NimivueBetaUpdate(version, name, size, digest)
++        val candidates = (0 until assets.length()).mapNotNull { index ->
++            assets.optJSONObject(index)?.let {
++                NimivueOtaAsset(
++                    name = it.optString("name"),
++                    size = it.optLong("size", -1L),
++                    digest = it.optString("digest"),
++                    state = it.optString("state"),
++                )
++            }
+         }
+-        return null
++        return NimivueBetaUpdatePolicy.selectAsset(channel, version, Build.SUPPORTED_ABIS.toList(), candidates)
+     }
+ 
+     private fun updateFile(context: Context, update: NimivueBetaUpdate): File {
+         val directory = File(context.cacheDir, "nimivue-beta-updates")
+-        return File(directory, "beta-${update.versionCode}-${update.sha256}.apk")
++        return File(directory, "${update.channel.id}-${update.versionCode}-${update.sha256}.apk")
+     }
+ 
+     fun hasDownloaded(context: Context, update: NimivueBetaUpdate): Boolean {
+@@ -113,21 +145,35 @@ internal object NimivueBetaUpdateClient {
+         return file.isFile && file.length() == update.size
+     }
+ 
+-    suspend fun isVerifiedDownload(context: Context, update: NimivueBetaUpdate): Boolean = withContext(Dispatchers.IO) {
+-        verified(context, update, updateFile(context, update))
++    suspend fun isVerifiedDownload(
++        context: Context,
++        update: NimivueBetaUpdate,
++        selection: NimivueOtaSelection,
++    ): Boolean = withContext(Dispatchers.IO) {
++        requireCurrent(context, selection)
++        check(update.channel == selection.channel)
++        val valid = verified(context, update, updateFile(context, update))
++        requireCurrent(context, selection)
++        valid
+     }
+ 
+     suspend fun download(
+         context: Context,
+         update: NimivueBetaUpdate,
++        selection: NimivueOtaSelection,
+         progress: suspend (Int) -> Unit,
+     ): File = withContext(Dispatchers.IO) {
++        requireCurrent(context, selection)
++        check(update.channel == selection.channel)
+         verifyInstalled(context)
+         val destination = updateFile(context, update)
+         val directory = checkNotNull(destination.parentFile)
+         check(directory.isDirectory || directory.mkdirs())
+         if (hasDownloaded(context, update)) {
+-            if (verified(context, update, destination)) return@withContext destination
++            if (verified(context, update, destination)) {
++                requireCurrent(context, selection)
++                return@withContext destination
++            }
+             check(destination.delete())
+         }
+         val partial = File.createTempFile("beta-part-", ".apk", directory)
+@@ -142,6 +188,7 @@ internal object NimivueBetaUpdateClient {
+                         val buffer = ByteArray(64 * 1024)
+                         while (true) {
+                             currentCoroutineContext().ensureActive()
++                            requireCurrent(context, selection)
+                             val count = input.read(buffer)
+                             if (count < 0) break
+                             total += count
+@@ -160,7 +207,9 @@ internal object NimivueBetaUpdateClient {
+             check(total == update.size)
+             check(digest.digest().toHex() == update.sha256)
+             check(archiveMatches(context, update, partial))
++            requireCurrent(context, selection)
+             check(partial.renameTo(destination))
++            requireCurrent(context, selection)
+             progress(100)
+             destination
+         } finally {
+@@ -186,20 +235,25 @@ internal object NimivueBetaUpdateClient {
+         error("Too many APK download redirects")
+     }
+ 
+-    suspend fun install(context: Context, update: NimivueBetaUpdate) {
+-        // Fail closed if the release was withdrawn or its metadata changed after download.
+-        check(findVersion(context, update.versionCode) == update)
++    suspend fun install(context: Context, update: NimivueBetaUpdate, selection: NimivueOtaSelection) {
++        // Fail closed if the release was withdrawn, the channel changed, or metadata changed after download.
++        check(update.channel == selection.channel)
++        check(findVersion(context, update.versionCode, selection) == update)
+         val file = withContext(Dispatchers.IO) {
+             updateFile(context, update).also { check(verified(context, update, it)) }
+         }
+-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+-            context.startActivity(
+-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
+-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+-            )
+-            return
++        withContext(Dispatchers.Main.immediate) {
++            check(NimivueOtaSelectionStore.runIfCurrent(context, selection) {
++                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
++                    context.startActivity(
++                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
++                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
++                    )
++                } else {
++                    context.startActivity(installIntent(context, file))
++                }
++            })
+         }
+-        context.startActivity(installIntent(context, file))
+     }
+ 
+     private fun installIntent(context: Context, file: File): Intent {
+@@ -274,6 +328,7 @@ internal object NimivueBetaUpdateClient {
+             archiveVersion = PackageInfoCompat.getLongVersionCode(info),
+             signerHashes = signerHashes(info),
+             debuggable = application.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0,
++            channel = update.channel,
+         )
+     }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdatePolicy.kt b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdatePolicy.kt
+index f7fc4df..0487e39 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdatePolicy.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdatePolicy.kt
+@@ -10,7 +10,6 @@ internal object NimivueBetaUpdatePolicy {
+     const val REPOSITORY = "deshmukhabhi77/Nimivue"
+     const val RELEASES_API = "https://api.github.com/repos/$REPOSITORY/releases"
+ 
+-    private val tagPattern = Regex("nimivue-beta-([1-9][0-9]{0,9})")
+     private val digestPattern = Regex("sha256:([a-f0-9]{64})")
+     private val abis = setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+     private val downloadHosts = setOf(
+@@ -19,15 +18,47 @@ internal object NimivueBetaUpdatePolicy {
+         "objects.githubusercontent.com",
+     )
+ 
+-    fun versionFromTag(tag: String): Int? {
+-        val version = tagPattern.matchEntire(tag)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+-        return version.takeIf { it in MIN_VERSION..2_100_000_000 }
++    fun versionFromTag(tag: String, channel: NimivueOtaChannel = NimivueOtaChannel.Beta): Int? {
++        val version = Regex("nimivue-${channel.id}-([1-9][0-9]{0,9})").matchEntire(tag)
++            ?.groupValues?.get(1)?.toIntOrNull() ?: return null
++        return version.takeIf { it in channel.minVersion..2_100_000_000 }
+     }
+ 
+-    fun tag(version: Int): String = "nimivue-beta-$version"
++    fun tag(version: Int, channel: NimivueOtaChannel = NimivueOtaChannel.Beta): String =
++        "nimivue-${channel.id}-$version"
+ 
+-    fun assetNames(deviceAbis: List<String>): List<String> {
+-        return (deviceAbis.filter { it in abis }.distinct() + "universal").map { "nimivue-$it-beta.apk" }
++    fun releaseVersion(
++        channel: NimivueOtaChannel,
++        tag: String,
++        draft: Boolean?,
++        prerelease: Boolean?,
++        installedVersion: Long,
++    ): Int? {
++        if (draft != false || prerelease != channel.prerelease) return null
++        return versionFromTag(tag, channel)?.takeIf { it.toLong() > installedVersion }
++    }
++
++    fun assetNames(
++        deviceAbis: List<String>,
++        channel: NimivueOtaChannel = NimivueOtaChannel.Beta,
++    ): List<String> {
++        return (deviceAbis.filter { it in abis }.distinct() + "universal").map { "nimivue-$it-${channel.id}.apk" }
++    }
++
++    fun selectAsset(
++        channel: NimivueOtaChannel,
++        version: Int,
++        deviceAbis: List<String>,
++        assets: List<NimivueOtaAsset>,
++    ): NimivueBetaUpdate? {
++        if (versionFromTag(tag(version, channel), channel) != version) return null
++        for (name in assetNames(deviceAbis, channel)) {
++            val asset = assets.singleOrNull { it.name == name } ?: continue
++            if (asset.state != "uploaded" || !validSize(asset.size)) continue
++            val digest = sha256FromDigest(asset.digest) ?: continue
++            return NimivueBetaUpdate(version, name, asset.size, digest, channel)
++        }
++        return null
+     }
+ 
+     fun sha256FromDigest(digest: String): String? = digestPattern.matchEntire(digest)?.groupValues?.get(1)
+@@ -49,8 +80,9 @@ internal object NimivueBetaUpdatePolicy {
+         archiveVersion: Long,
+         signerHashes: List<String>,
+         debuggable: Boolean,
++        channel: NimivueOtaChannel = NimivueOtaChannel.Beta,
+     ): Boolean {
+-        return expectedVersion >= MIN_VERSION &&
++        return versionFromTag(tag(expectedVersion, channel), channel) == expectedVersion &&
+             expectedVersion.toLong() > installedVersion &&
+             archivePackage == PACKAGE_NAME &&
+             archiveVersion == expectedVersion.toLong() &&
+@@ -64,8 +96,17 @@ internal data class NimivueBetaUpdate(
+     val assetName: String,
+     val size: Long,
+     val sha256: String,
++    val channel: NimivueOtaChannel = NimivueOtaChannel.Beta,
+ ) {
+     val url: String
+         get() = "https://github.com/${NimivueBetaUpdatePolicy.REPOSITORY}/releases/download/" +
+-            "${NimivueBetaUpdatePolicy.tag(versionCode)}/$assetName"
++            "${NimivueBetaUpdatePolicy.tag(versionCode, channel)}/$assetName"
+ }
++
++
++internal data class NimivueOtaAsset(
++    val name: String,
++    val size: Long,
++    val digest: String,
++    val state: String,
++)
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt
+index e28b990..e53718c 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt
+@@ -9,6 +9,7 @@ import android.content.Context
+ import android.content.Intent
+ import android.content.pm.PackageManager
+ import android.content.pm.ServiceInfo
++import android.net.Uri
+ import android.os.Build
+ import androidx.core.app.NotificationCompat
+ import androidx.core.app.NotificationManagerCompat
+@@ -31,7 +32,11 @@ import kotlinx.coroutines.CancellationException
+ import java.util.concurrent.TimeUnit
+ 
+ internal object NimivueBetaUpdateWork {
+-    const val DOWNLOAD_WORK = "nimivue-beta-update-download"
++    private const val LEGACY_DOWNLOAD_WORK = "nimivue-beta-update-download"
++    const val KEY_SELECTION = "ota_selection"
++    const val KEY_ASSET = "ota_asset"
++    const val KEY_SIZE = "ota_size"
++    const val KEY_DIGEST = "ota_digest"
+     const val KEY_VERSION = "version"
+     const val KEY_PROGRESS = "progress"
+     const val OPEN_UPDATES = "com.dhiyugata.nimivue.beta.OPEN_UPDATES"
+@@ -45,6 +50,13 @@ internal object NimivueBetaUpdateWork {
+ 
+     fun schedule(context: Context) {
+         if (!NimivueBetaUpdateClient.enabled) return
++        val prefs = context.getSharedPreferences("nimivue-beta-update", Context.MODE_PRIVATE)
++        if (!prefs.getBoolean("ota_channel_migrated", false)) {
++            WorkManager.getInstance(context).cancelUniqueWork(LEGACY_DOWNLOAD_WORK)
++            clearObsoleteNotifications(context)
++            NotificationManagerCompat.from(context).cancel(NOTIFICATION_PROGRESS)
++            prefs.edit().putBoolean("ota_channel_migrated", true).apply()
++        }
+         val request = PeriodicWorkRequestBuilder<NimivueBetaUpdateCheckWorker>(12, TimeUnit.HOURS)
+             .setConstraints(network)
+             .setInitialDelay(5, TimeUnit.SECONDS)
+@@ -56,21 +68,53 @@ internal object NimivueBetaUpdateWork {
+         )
+     }
+ 
+-    fun download(context: Context, versionCode: Int) {
+-        if (!NimivueBetaUpdateClient.enabled || versionCode < NimivueBetaUpdatePolicy.MIN_VERSION) return
+-        val request = OneTimeWorkRequestBuilder<NimivueBetaUpdateDownloadWorker>()
+-            .setConstraints(network)
+-            .setInputData(workDataOf(KEY_VERSION to versionCode))
+-            .build()
+-        WorkManager.getInstance(context).enqueueUniqueWork(DOWNLOAD_WORK, ExistingWorkPolicy.KEEP, request)
+-        NotificationManagerCompat.from(context).cancel(NOTIFICATION_AVAILABLE)
+-        NotificationManagerCompat.from(context).cancel(NOTIFICATION_ERROR)
+-        NotificationManagerCompat.from(context).cancel(NOTIFICATION_INSTALL)
++    fun downloadWork(selection: NimivueOtaSelection): String = "nimivue-ota-download-${selection.key}"
++
++    private fun progressNotification(selection: NimivueOtaSelection): Int =
++        400_000 + (selection.key.hashCode() and 0x3fffffff)
++
++    fun changeChannel(context: Context, channel: NimivueOtaChannel): NimivueOtaSelection {
++        val old = NimivueOtaSelectionStore.current(context)
++        val selection = NimivueOtaSelectionStore.switch(context, channel)
++        if (selection != old) {
++            val manager = WorkManager.getInstance(context)
++            manager.cancelUniqueWork(downloadWork(old))
++            manager.cancelUniqueWork(LEGACY_DOWNLOAD_WORK)
++            NimivueOtaSelectionStore.runIfCurrent(context, selection) {
++                clearObsoleteNotifications(context)
++                NotificationManagerCompat.from(context).cancel(progressNotification(old))
++                NotificationManagerCompat.from(context).cancel(NOTIFICATION_PROGRESS)
++            }
++        }
++        return selection
+     }
+ 
+-    fun cancel(context: Context) {
+-        WorkManager.getInstance(context).cancelUniqueWork(DOWNLOAD_WORK)
+-        NotificationManagerCompat.from(context).cancel(NOTIFICATION_PROGRESS)
++    fun download(context: Context, update: NimivueBetaUpdate, selection: NimivueOtaSelection) {
++        if (!NimivueBetaUpdateClient.enabled || update.channel != selection.channel) return
++        if (update.versionCode < selection.channel.minVersion) return
++        NimivueOtaSelectionStore.runIfCurrent(context, selection) {
++            val request = OneTimeWorkRequestBuilder<NimivueBetaUpdateDownloadWorker>()
++                .setConstraints(network)
++                .setInputData(
++                    workDataOf(
++                        KEY_VERSION to update.versionCode,
++                        KEY_SELECTION to selection.key,
++                        KEY_ASSET to update.assetName,
++                        KEY_SIZE to update.size,
++                        KEY_DIGEST to update.sha256,
++                    ),
++                )
++                .build()
++            WorkManager.getInstance(context).enqueueUniqueWork(downloadWork(selection), ExistingWorkPolicy.KEEP, request)
++            clearObsoleteNotifications(context)
++        }
++    }
++
++    fun cancel(context: Context, selection: NimivueOtaSelection) {
++        NimivueOtaSelectionStore.runIfCurrent(context, selection) {
++            WorkManager.getInstance(context).cancelUniqueWork(downloadWork(selection))
++            NotificationManagerCompat.from(context).cancel(progressNotification(selection))
++        }
+     }
+ 
+     private fun builder(context: Context) = NotificationCompat.Builder(context, Notifications.CHANNEL_APP_UPDATE)
+@@ -104,13 +148,17 @@ internal object NimivueBetaUpdateWork {
+         return true
+     }
+ 
+-    fun clearObsoleteNotifications(context: Context) {
++    private fun clearObsoleteNotifications(context: Context) {
+         val manager = NotificationManagerCompat.from(context)
+         manager.cancel(NOTIFICATION_AVAILABLE)
+         manager.cancel(NOTIFICATION_INSTALL)
+         manager.cancel(NOTIFICATION_ERROR)
+     }
+ 
++    fun clearObsoleteNotifications(context: Context, selection: NimivueOtaSelection) {
++        NimivueOtaSelectionStore.runIfCurrent(context, selection) { clearObsoleteNotifications(context) }
++    }
++
+     private fun openUpdates(context: Context): PendingIntent {
+         val intent = Intent(context, MainActivity::class.java)
+             .setAction(OPEN_UPDATES)
+@@ -123,10 +171,23 @@ internal object NimivueBetaUpdateWork {
+         )
+     }
+ 
+-    private fun action(context: Context, action: String, version: Int): PendingIntent {
++    private fun action(
++        context: Context,
++        action: String,
++        selection: NimivueOtaSelection,
++        update: NimivueBetaUpdate? = null,
++    ): PendingIntent {
++        // The URI distinguishes PendingIntent identities; extras alone do not.
++        val version = update?.versionCode ?: -1
+         val intent = Intent(context, NimivueBetaUpdateReceiver::class.java)
+             .setAction(action)
++            .setData(Uri.Builder().scheme("nimivue-ota").authority("action")
++                .appendPath(selection.key).appendPath(version.toString()).appendPath(update?.sha256 ?: "cancel").build())
++            .putExtra(KEY_SELECTION, selection.key)
+             .putExtra(KEY_VERSION, version)
++            .putExtra(KEY_ASSET, update?.assetName)
++            .putExtra(KEY_SIZE, update?.size ?: -1L)
++            .putExtra(KEY_DIGEST, update?.sha256)
+         return PendingIntent.getBroadcast(
+             context,
+             version,
+@@ -135,29 +196,61 @@ internal object NimivueBetaUpdateWork {
+         )
+     }
+ 
+-    fun notifyAvailable(context: Context, update: NimivueBetaUpdate) {
+-        val prefs = context.getSharedPreferences("nimivue-beta-update", Context.MODE_PRIVATE)
+-        if (prefs.getInt("notified", -1) >= update.versionCode) return
+-        val pending = action(context, NimivueBetaUpdateReceiver.DOWNLOAD, update.versionCode)
+-        val message = context.getString(R.string.nimivue_ota_alert_content, update.versionCode)
+-        val notification = builder(context)
+-            .setContentTitle(context.getString(R.string.nimivue_beta_update_available))
+-            .setContentText(message)
+-            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+-            .setContentIntent(openUpdates(context))
+-            .setAutoCancel(true)
+-            .addAction(
+-                android.R.drawable.stat_sys_download,
+-                context.getString(R.string.nimivue_beta_update_download),
+-                pending,
+-            )
+-        if (post(context, NOTIFICATION_AVAILABLE, notification)) {
+-            prefs.edit().putInt("notified", update.versionCode).apply()
++    fun readUpdate(
++        selection: NimivueOtaSelection,
++        version: Int,
++        asset: String?,
++        size: Long,
++        digest: String?,
++    ): NimivueBetaUpdate? {
++        if (asset == null || digest == null) return null
++        return NimivueBetaUpdatePolicy.selectAsset(
++            selection.channel,
++            version,
++            Build.SUPPORTED_ABIS.toList(),
++            listOf(NimivueOtaAsset(asset, size, "sha256:$digest", "uploaded")),
++        )
++    }
++
++    fun downloadFromNotification(context: Context, intent: Intent, selection: NimivueOtaSelection) {
++        val update = readUpdate(
++            selection,
++            intent.getIntExtra(KEY_VERSION, -1),
++            intent.getStringExtra(KEY_ASSET),
++            intent.getLongExtra(KEY_SIZE, -1L),
++            intent.getStringExtra(KEY_DIGEST),
++        ) ?: return
++        download(context, update, selection)
++    }
++
++    fun notifyAvailable(context: Context, update: NimivueBetaUpdate, selection: NimivueOtaSelection) {
++        if (update.channel != selection.channel) return
++        NimivueOtaSelectionStore.runIfCurrent(context, selection) {
++            val prefs = context.getSharedPreferences("nimivue-beta-update", Context.MODE_PRIVATE)
++            val key = "notified_${selection.channel.id}"
++            val legacy = if (selection.channel == NimivueOtaChannel.Beta) prefs.getInt("notified", -1) else -1
++            if (prefs.getInt(key, legacy) >= update.versionCode) return@runIfCurrent
++            val pending = action(context, NimivueBetaUpdateReceiver.DOWNLOAD, selection, update)
++            val message = context.getString(R.string.nimivue_ota_alert_content, update.versionCode)
++            val notification = builder(context)
++                .setContentTitle(context.getString(R.string.nimivue_beta_update_available))
++                .setContentText(message)
++                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
++                .setContentIntent(openUpdates(context))
++                .setAutoCancel(true)
++                .addAction(
++                    android.R.drawable.stat_sys_download,
++                    context.getString(R.string.nimivue_beta_update_download),
++                    pending,
++                )
++            if (post(context, NOTIFICATION_AVAILABLE, notification)) {
++                prefs.edit().putInt(key, update.versionCode).apply()
++            }
+         }
+     }
+ 
+-    fun foreground(context: Context, progress: Int): ForegroundInfo {
+-        val cancel = action(context, NimivueBetaUpdateReceiver.CANCEL, -1)
++    fun foreground(context: Context, progress: Int, selection: NimivueOtaSelection): ForegroundInfo {
++        val cancel = action(context, NimivueBetaUpdateReceiver.CANCEL, selection)
+         val notification = builder(context)
+             .setContentTitle(context.getString(R.string.nimivue_beta_update_downloading))
+             .setContentIntent(openUpdates(context))
+@@ -178,7 +271,7 @@ internal object NimivueBetaUpdateWork {
+             )
+             .build()
+         return ForegroundInfo(
+-            NOTIFICATION_PROGRESS,
++            progressNotification(selection),
+             notification,
+             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+@@ -188,45 +281,51 @@ internal object NimivueBetaUpdateWork {
+         )
+     }
+ 
+-    fun notifyReady(context: Context, update: NimivueBetaUpdate) {
+-        val pending = openUpdates(context)
+-        val notification = builder(context)
+-            .setContentTitle(context.getString(R.string.nimivue_beta_update_ready))
+-            .setContentText(context.getString(R.string.nimivue_ota_ready_alert, update.versionCode))
+-            .setAutoCancel(true)
+-            .setContentIntent(pending)
+-            .addAction(
+-                android.R.drawable.stat_sys_download_done,
+-                context.getString(R.string.nimivue_ota_review_update),
+-                pending,
+-            )
+-        NotificationManagerCompat.from(context).cancel(NOTIFICATION_AVAILABLE)
+-        post(context, NOTIFICATION_INSTALL, notification)
++    fun notifyReady(context: Context, update: NimivueBetaUpdate, selection: NimivueOtaSelection) {
++        if (update.channel != selection.channel) return
++        NimivueOtaSelectionStore.runIfCurrent(context, selection) {
++            val pending = openUpdates(context)
++            val notification = builder(context)
++                .setContentTitle(context.getString(R.string.nimivue_beta_update_ready))
++                .setContentText(context.getString(R.string.nimivue_ota_ready_alert, update.versionCode))
++                .setAutoCancel(true)
++                .setContentIntent(pending)
++                .addAction(
++                    android.R.drawable.stat_sys_download_done,
++                    context.getString(R.string.nimivue_ota_review_update),
++                    pending,
++                )
++            NotificationManagerCompat.from(context).cancel(NOTIFICATION_AVAILABLE)
++            post(context, NOTIFICATION_INSTALL, notification)
++        }
+     }
+ 
+-    fun notifyFailure(context: Context, version: Int) {
+-        val retry = action(context, NimivueBetaUpdateReceiver.DOWNLOAD, version)
+-        val notification = builder(context)
+-            .setContentTitle(context.getString(R.string.nimivue_beta_update_failed))
+-            .setContentIntent(openUpdates(context))
+-            .setAutoCancel(true)
+-            .addAction(
+-                android.R.drawable.ic_popup_sync,
+-                context.getString(R.string.nimivue_releases_retry),
+-                retry,
+-            )
+-        post(context, NOTIFICATION_ERROR, notification)
++    fun notifyFailure(context: Context, update: NimivueBetaUpdate, selection: NimivueOtaSelection) {
++        if (update.channel != selection.channel) return
++        NimivueOtaSelectionStore.runIfCurrent(context, selection) {
++            val retry = action(context, NimivueBetaUpdateReceiver.DOWNLOAD, selection, update)
++            val notification = builder(context)
++                .setContentTitle(context.getString(R.string.nimivue_beta_update_failed))
++                .setContentIntent(openUpdates(context))
++                .setAutoCancel(true)
++                .addAction(
++                    android.R.drawable.ic_popup_sync,
++                    context.getString(R.string.nimivue_releases_retry),
++                    retry,
++                )
++            post(context, NOTIFICATION_ERROR, notification)
++        }
+     }
+ }
+ 
+ class NimivueBetaUpdateReceiver : BroadcastReceiver() {
+     override fun onReceive(context: Context, intent: Intent) {
++        // Legacy intents have no selection token; they cannot trigger a new download.
++        val selection = NimivueOtaSelection.parse(intent.getStringExtra(NimivueBetaUpdateWork.KEY_SELECTION)) ?: return
++        if (!NimivueOtaSelectionStore.isCurrent(context, selection)) return
+         when (intent.action) {
+-            DOWNLOAD -> NimivueBetaUpdateWork.download(
+-                context,
+-                intent.getIntExtra(NimivueBetaUpdateWork.KEY_VERSION, -1),
+-            )
+-            CANCEL -> NimivueBetaUpdateWork.cancel(context)
++            DOWNLOAD -> NimivueBetaUpdateWork.downloadFromNotification(context, intent, selection)
++            CANCEL -> NimivueBetaUpdateWork.cancel(context, selection)
+         }
+     }
+ 
+@@ -239,12 +338,13 @@ class NimivueBetaUpdateReceiver : BroadcastReceiver() {
+ class NimivueBetaUpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+     override suspend fun doWork(): Result {
+         if (!NimivueBetaUpdateClient.enabled) return Result.success()
++        val selection = NimivueOtaSelectionStore.current(applicationContext)
+         return try {
+-            val update = NimivueBetaUpdateClient.findLatest(applicationContext)
++            val update = NimivueBetaUpdateClient.findLatest(applicationContext, selection)
+             if (update == null) {
+-                NimivueBetaUpdateWork.clearObsoleteNotifications(applicationContext)
++                NimivueBetaUpdateWork.clearObsoleteNotifications(applicationContext, selection)
+             } else {
+-                NimivueBetaUpdateWork.notifyAvailable(applicationContext, update)
++                NimivueBetaUpdateWork.notifyAvailable(applicationContext, update, selection)
+             }
+             Result.success()
+         } catch (e: CancellationException) {
+@@ -256,13 +356,19 @@ class NimivueBetaUpdateCheckWorker(context: Context, params: WorkerParameters) :
+ }
+ 
+ class NimivueBetaUpdateDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
++    private fun selection(): NimivueOtaSelection? =
++        NimivueOtaSelection.parse(inputData.getString(NimivueBetaUpdateWork.KEY_SELECTION))
++
+     override suspend fun getForegroundInfo(): ForegroundInfo {
+-        return NimivueBetaUpdateWork.foreground(applicationContext, -1)
++        val selection = checkNotNull(selection())
++        check(NimivueOtaSelectionStore.isCurrent(applicationContext, selection))
++        return NimivueBetaUpdateWork.foreground(applicationContext, -1, selection)
+     }
+ 
+-    private suspend fun updateForeground(progress: Int): Boolean {
++    private suspend fun updateForeground(progress: Int, selection: NimivueOtaSelection): Boolean {
++        check(NimivueOtaSelectionStore.isCurrent(applicationContext, selection))
+         return try {
+-            setForeground(NimivueBetaUpdateWork.foreground(applicationContext, progress))
++            setForeground(NimivueBetaUpdateWork.foreground(applicationContext, progress, selection))
+             true
+         } catch (e: CancellationException) {
+             throw e
+@@ -274,31 +380,44 @@ class NimivueBetaUpdateDownloadWorker(context: Context, params: WorkerParameters
+     }
+ 
+     override suspend fun doWork(): Result {
++        val selection = selection() ?: return Result.failure()
++        if (!NimivueBetaUpdateClient.enabled ||
++            !NimivueOtaSelectionStore.isCurrent(applicationContext, selection)
++        ) return Result.failure()
+         val version = inputData.getInt(NimivueBetaUpdateWork.KEY_VERSION, -1)
+-        val resultData = workDataOf(NimivueBetaUpdateWork.KEY_VERSION to version)
+-        if (!NimivueBetaUpdateClient.enabled || version < NimivueBetaUpdatePolicy.MIN_VERSION) {
+-            return Result.failure(resultData)
+-        }
++        val resultData = workDataOf(
++            NimivueBetaUpdateWork.KEY_VERSION to version,
++            NimivueBetaUpdateWork.KEY_SELECTION to selection.key,
++        )
++        val expected = NimivueBetaUpdateWork.readUpdate(
++            selection,
++            version,
++            inputData.getString(NimivueBetaUpdateWork.KEY_ASSET),
++            inputData.getLong(NimivueBetaUpdateWork.KEY_SIZE, -1L),
++            inputData.getString(NimivueBetaUpdateWork.KEY_DIGEST),
++        ) ?: return Result.failure(resultData)
+         return try {
+-            val update = checkNotNull(NimivueBetaUpdateClient.findVersion(applicationContext, version))
+-            var foregroundStarted = updateForeground(-1)
+-            NimivueBetaUpdateClient.download(applicationContext, update) { progress ->
++            val update = checkNotNull(NimivueBetaUpdateClient.findVersion(applicationContext, version, selection))
++            check(update == expected)
++            var foregroundStarted = updateForeground(-1, selection)
++            NimivueBetaUpdateClient.download(applicationContext, update, selection) { progress ->
+                 setProgress(
+                     workDataOf(
+                         NimivueBetaUpdateWork.KEY_VERSION to version,
++                        NimivueBetaUpdateWork.KEY_SELECTION to selection.key,
+                         NimivueBetaUpdateWork.KEY_PROGRESS to progress,
+                     ),
+                 )
+                 if (foregroundStarted) {
+-                    foregroundStarted = updateForeground(progress)
++                    foregroundStarted = updateForeground(progress, selection)
+                 }
+             }
+-            NimivueBetaUpdateWork.notifyReady(applicationContext, update)
++            NimivueBetaUpdateWork.notifyReady(applicationContext, update, selection)
+             Result.success(resultData)
+         } catch (e: CancellationException) {
+             throw e
+         } catch (_: Exception) {
+-            NimivueBetaUpdateWork.notifyFailure(applicationContext, version)
++            NimivueBetaUpdateWork.notifyFailure(applicationContext, expected, selection)
+             Result.failure(resultData)
+         }
+     }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueOtaChannel.kt b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueOtaChannel.kt
+new file mode 100644
+index 0000000..096d426
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueOtaChannel.kt
+@@ -0,0 +1,47 @@
++package eu.kanade.tachiyomi.data.updater
++
++import java.util.UUID
++
++/** One installed package, strictly separate release streams. */
++internal enum class NimivueOtaChannel(val id: String, val prerelease: Boolean, val minVersion: Int) {
++    Beta("beta", true, NimivueBetaUpdatePolicy.MIN_VERSION),
++    Stable("stable", false, 2022),
++}
++
++/** A new selection token invalidates work and notification actions even after switching back. */
++internal data class NimivueOtaSelection(val channel: NimivueOtaChannel, val token: String) {
++    val key: String
++        get() = "${channel.id}:$token"
++
++    fun switchTo(next: NimivueOtaChannel): NimivueOtaSelection =
++        if (next == channel) this else NimivueOtaSelection(next, UUID.randomUUID().toString().replace("-", ""))
++
++    companion object {
++        val initial = NimivueOtaSelection(NimivueOtaChannel.Beta, "initial")
++        private val stableInitial = NimivueOtaSelection(NimivueOtaChannel.Stable, "initial")
++        private val safeRecovery = NimivueOtaSelection(NimivueOtaChannel.Stable, "recovery")
++        private val tokenPattern = Regex("[0-9a-f]{32}")
++
++        fun parse(value: String?): NimivueOtaSelection? {
++            if (value == initial.key) return initial
++            if (value == stableInitial.key) return stableInitial
++            if (value == safeRecovery.key) return safeRecovery
++            val pieces = value?.split(':') ?: return null
++            if (pieces.size != 2 || !tokenPattern.matches(pieces[1])) return null
++            val channel = NimivueOtaChannel.entries.singleOrNull { it.id == pieces[0] } ?: return null
++            return NimivueOtaSelection(channel, pieces[1])
++        }
++
++        // Existing beta builds default to Beta. Future explicitly configured Stable builds default to Stable.
++        // A saved user choice always wins; malformed values must not opt into Beta.
++        fun fromPreference(
++            value: String?,
++            defaultChannel: NimivueOtaChannel = NimivueOtaChannel.Beta,
++        ): NimivueOtaSelection =
++            if (value == null) {
++                if (defaultChannel == NimivueOtaChannel.Stable) stableInitial else initial
++            } else {
++                parse(value) ?: safeRecovery
++            }
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueOtaSelectionStore.kt b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueOtaSelectionStore.kt
+new file mode 100644
+index 0000000..3c1caaa
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueOtaSelectionStore.kt
+@@ -0,0 +1,49 @@
++package eu.kanade.tachiyomi.data.updater
++
++import android.content.Context
++import eu.kanade.tachiyomi.BuildConfig
++
++internal object NimivueOtaSelectionStore {
++    private val lock = Any()
++    private const val PREFS = "nimivue-beta-update"
++    private const val KEY_SELECTION = "ota_selection"
++
++    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++
++    fun current(context: Context): NimivueOtaSelection = synchronized(lock) {
++        val preferences = prefs(context)
++        val value = try {
++            preferences.getString(KEY_SELECTION, null)
++        } catch (_: ClassCastException) {
++            "invalid"
++        }
++        val default = if (BuildConfig.NIMIVUE_OTA_DEFAULT_CHANNEL == "stable") {
++            NimivueOtaChannel.Stable
++        } else {
++            NimivueOtaChannel.Beta
++        }
++        val selection = NimivueOtaSelection.fromPreference(value, default)
++        // Save even the initial default, so future APK defaults cannot silently change a user's channel.
++        if (value != selection.key) preferences.edit().putString(KEY_SELECTION, selection.key).apply()
++        selection
++    }
++
++    fun switch(context: Context, channel: NimivueOtaChannel): NimivueOtaSelection = synchronized(lock) {
++        val before = current(context)
++        val after = before.switchTo(channel)
++        if (after != before) {
++            prefs(context).edit().putString(KEY_SELECTION, after.key).apply()
++        }
++        after
++    }
++
++    fun isCurrent(context: Context, selection: NimivueOtaSelection): Boolean = current(context) == selection
++
++    // No blocking network or disk operations inside this lock.
++    fun runIfCurrent(context: Context, selection: NimivueOtaSelection, block: () -> Unit): Boolean =
++        synchronized(lock) {
++            if (current(context) != selection) return@synchronized false
++            block()
++            true
++        }
++}
+diff --git a/app/src/main/res/values/nimivue_brand.xml b/app/src/main/res/values/nimivue_brand.xml
+index df2d9fc..6966c47 100644
+--- a/app/src/main/res/values/nimivue_brand.xml
++++ b/app/src/main/res/values/nimivue_brand.xml
+@@ -29,11 +29,11 @@
+     <string name="nimivue_releases_retry">Check again</string>
+     <string name="nimivue_backup_validating">Checking backup…</string>
+     <string name="nimivue_beta_update_check">Check for updates</string>
+-    <string name="nimivue_beta_update_summary">Check, download and install verified Nimivue beta updates</string>
++    <string name="nimivue_beta_update_summary">Check, download and install verified Nimivue updates</string>
+     <string name="nimivue_beta_update_installed">Installed version: %1$s (build %2$d)</string>
+-    <string name="nimivue_beta_update_checking">Checking the official Nimivue beta channel…</string>
+-    <string name="nimivue_beta_update_current">No newer compatible beta is available on the official channel.</string>
+-    <string name="nimivue_beta_update_available">Nimivue beta update available</string>
++    <string name="nimivue_beta_update_checking">Checking the selected official Nimivue channel…</string>
++    <string name="nimivue_beta_update_current">No newer compatible build is available on the selected channel.</string>
++    <string name="nimivue_beta_update_available">Nimivue update available</string>
+     <string name="nimivue_beta_update_version">Build %1$d</string>
+     <string name="nimivue_beta_update_download">Download update</string>
+     <string name="nimivue_beta_update_downloading">Downloading verified update…</string>
+@@ -45,8 +45,13 @@
+     <string name="nimivue_beta_update_install_failed">Installation could not be opened. Check your update and permissions.</string>
+     <string name="nimivue_beta_update_cancel">Cancel download</string>
+     <string name="nimivue_beta_update_notifications">Update notification settings</string>
+-    <string name="nimivue_beta_update_security">Only newer beta APKs from the official channel with the expected package, SHA-256 checksum and permanent signer are accepted. Android will ask you to confirm installation.</string>
++    <string name="nimivue_beta_update_security">Only newer APKs from the selected official channel with the expected package, SHA-256 checksum and permanent signer are accepted. Android will ask you to confirm installation.</string>
+     <string name="nimivue_beta_update_permission_note">Allow notifications to receive update alerts. If Android asks to allow installation from this source, allow it, return here and select Install update again.</string>
++    <string name="nimivue_ota_channel_title">Update channel</string>
++    <string name="nimivue_ota_channel_stable">Stable</string>
++    <string name="nimivue_ota_channel_beta">Beta</string>
++    <string name="nimivue_ota_channel_selected">Selected: %1$s</string>
++    <string name="nimivue_ota_channel_note">Stable receives production releases only. Beta receives beta releases only. If no newer compatible release is available, your installed build stays unchanged. Switching cancels pending downloads.</string>
+     <string name="nimivue_ota_current_title">You are up to date</string>
+     <string name="nimivue_ota_check_failed_title">Update check unavailable</string>
+     <string name="nimivue_ota_download_failed_title">Download unsuccessful</string>
+@@ -59,7 +64,7 @@
+     <string name="nimivue_ota_notifications_title">Update alerts</string>
+     <string name="nimivue_ota_alerts_on">Notifications enabled</string>
+     <string name="nimivue_ota_alerts_off">Notifications blocked</string>
+-    <string name="nimivue_ota_alerts_note">Nimivue checks periodically and alerts you once for a new compatible build. You choose when to download and install.</string>
++    <string name="nimivue_ota_alerts_note">Nimivue checks the selected channel periodically and alerts you once for a new compatible build. You choose when to download and install.</string>
+     <string name="nimivue_ota_enable_alerts">Allow update notifications</string>
+     <string name="nimivue_ota_alert_content">Build %1$d is available. Tap to review the update, or choose Download update.</string>
+     <string name="nimivue_ota_ready_alert">Build %1$d is verified. Tap to review and install.</string>
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/data/updater/NimivueOtaChannelTest.kt b/app/src/test/java/eu/kanade/tachiyomi/data/updater/NimivueOtaChannelTest.kt
+new file mode 100644
+index 0000000..5ea14f9
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/tachiyomi/data/updater/NimivueOtaChannelTest.kt
+@@ -0,0 +1,131 @@
++package eu.kanade.tachiyomi.data.updater
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertNotEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class NimivueOtaChannelTest {
++    private val beta = NimivueOtaChannel.Beta
++    private val stable = NimivueOtaChannel.Stable
++    private val policy = NimivueBetaUpdatePolicy
++    private val abi = listOf("arm64-v8a")
++    private val digest = "ab".repeat(32)
++
++    @Test
++    fun existingInstallationsDefaultToBeta() {
++        assertEquals(beta, NimivueOtaSelection.fromPreference(null).channel)
++        assertEquals(NimivueOtaSelection.initial, NimivueOtaSelection.parse("beta:initial"))
++        assertEquals(stable, NimivueOtaSelection.fromPreference("corrupt").channel)
++        assertNull(NimivueOtaSelection.parse(null))
++        assertEquals(stable, NimivueOtaSelection.parse("stable:initial")?.channel)
++        assertEquals(stable, NimivueOtaSelection.fromPreference(null, stable).channel)
++        assertEquals(beta, NimivueOtaSelection.fromPreference("beta:initial", stable).channel)
++        assertEquals(stable, NimivueOtaSelection.fromPreference("stable:initial", beta).channel)
++        assertNull(NimivueOtaSelection.parse("beta:../../bad"))
++    }
++
++    @Test
++    fun selectionPersistsAndChangesTokenEvenWhenSwitchingBack() {
++        val initial = NimivueOtaSelection.initial
++        val first = initial.switchTo(stable)
++        val second = first.switchTo(beta)
++        assertEquals(stable, first.channel)
++        assertEquals(beta, second.channel)
++        assertNotEquals(initial, second)
++        assertNotEquals(first.key, second.key)
++        assertEquals(first, NimivueOtaSelection.fromPreference(first.key))
++        assertEquals(second, NimivueOtaSelection.fromPreference(second.key))
++        assertEquals(second, second.switchTo(beta))
++    }
++
++    @Test
++    fun stableAndBetaTagsCannotCrossChannels() {
++        assertEquals(2022, policy.releaseVersion(stable, "nimivue-stable-2022", false, false, 2021))
++        assertEquals(2022, policy.releaseVersion(beta, "nimivue-beta-2022", false, true, 2021))
++        assertNull(policy.releaseVersion(stable, "nimivue-beta-2022", false, true, 2021))
++        assertNull(policy.releaseVersion(beta, "nimivue-stable-2022", false, false, 2021))
++        assertNull(policy.releaseVersion(stable, "nimivue-beta-2022", false, false, 2021))
++        assertNull(policy.releaseVersion(beta, "nimivue-stable-2022", false, true, 2021))
++    }
++
++    @Test
++    fun draftAndMissingOrWrongReleaseFlagsFailClosed() {
++        for (channel in listOf(beta, stable)) {
++            val tag = policy.tag(2022, channel)
++            assertNull(policy.releaseVersion(channel, tag, true, channel.prerelease, 2021))
++            assertNull(policy.releaseVersion(channel, tag, null, channel.prerelease, 2021))
++            assertNull(policy.releaseVersion(channel, tag, false, null, 2021))
++            assertNull(policy.releaseVersion(channel, tag, false, !channel.prerelease, 2021))
++        }
++    }
++
++    @Test
++    fun downgradeAndSameVersionAreRejectedInBothChannels() {
++        for (channel in listOf(beta, stable)) {
++            val tag = policy.tag(2022, channel)
++            assertNull(policy.releaseVersion(channel, tag, false, channel.prerelease, 2022))
++            assertNull(policy.releaseVersion(channel, tag, false, channel.prerelease, 2023))
++        }
++        assertNull(policy.versionFromTag("nimivue-stable-2021", stable))
++        assertNull(policy.versionFromTag("nimivue-stable-02022", stable))
++        assertNull(policy.versionFromTag("nimivue-stable-2022/other", stable))
++        assertNull(policy.versionFromTag("nimivue-stable-2100000001", stable))
++    }
++
++    @Test
++    fun rejectsCrossChannelAndWrongAbiAssets() {
++        val betaAsset = asset("nimivue-arm64-v8a-beta.apk")
++        val stableAsset = asset("nimivue-arm64-v8a-stable.apk")
++        val wrongAbi = asset("nimivue-x86_64-stable.apk")
++        assertNull(policy.selectAsset(stable, 2022, abi, listOf(betaAsset, wrongAbi)))
++        assertNull(policy.selectAsset(beta, 2022, abi, listOf(stableAsset)))
++        assertEquals(stableAsset.name, policy.selectAsset(stable, 2022, abi, listOf(betaAsset, stableAsset))?.assetName)
++        assertEquals(betaAsset.name, policy.selectAsset(beta, 2022, abi, listOf(betaAsset, stableAsset))?.assetName)
++    }
++
++    @Test
++    fun duplicateAndInvalidAssetsAreRejected() {
++        val candidate = asset("nimivue-arm64-v8a-stable.apk")
++        assertNull(policy.selectAsset(stable, 2022, abi, listOf(candidate, candidate)))
++        assertNull(policy.selectAsset(stable, 2022, abi, listOf(candidate.copy(state = "new"))))
++        assertNull(policy.selectAsset(stable, 2022, abi, listOf(candidate.copy(digest = "sha256:invalid"))))
++        assertNull(policy.selectAsset(stable, 2022, abi, listOf(candidate.copy(size = 0))))
++        assertNull(policy.selectAsset(stable, 2022, abi, listOf(candidate.copy(size = policy.MAX_APK_BYTES + 1))))
++    }
++
++    @Test
++    fun stableAssetAndUrlUseOnlyStableNamespace() {
++        val update = checkNotNull(policy.selectAsset(stable, 2022, abi, listOf(asset("nimivue-universal-stable.apk"))))
++        assertEquals(stable, update.channel)
++        assertEquals(
++            "https://github.com/deshmukhabhi77/Nimivue/releases/download/nimivue-stable-2022/nimivue-universal-stable.apk",
++            update.url,
++        )
++        assertEquals(digest, update.sha256)
++    }
++
++    @Test
++    fun stableUsesSamePackagePermanentSignerAndStrictVersionCheck() {
++        val cert = listOf(policy.CERT_SHA256)
++        assertTrue(policy.archiveMatches(2021, 2022, policy.PACKAGE_NAME, 2022, cert, false, stable))
++        assertFalse(policy.archiveMatches(2022, 2022, policy.PACKAGE_NAME, 2022, cert, false, stable))
++        assertFalse(policy.archiveMatches(2021, 2022, "different.package", 2022, cert, false, stable))
++        assertFalse(policy.archiveMatches(2021, 2022, policy.PACKAGE_NAME, 2021, cert, false, stable))
++        assertFalse(policy.archiveMatches(2021, 2022, policy.PACKAGE_NAME, 2022, listOf("wrong"), false, stable))
++        assertFalse(policy.archiveMatches(2021, 2022, policy.PACKAGE_NAME, 2022, cert, true, stable))
++    }
++
++    @Test
++    fun updateIdentityIncludesChannelAndAllMetadata() {
++        val a = NimivueBetaUpdate(2022, "nimivue-arm64-v8a-beta.apk", 100L, digest, beta)
++        assertNotEquals(a, a.copy(channel = stable))
++        assertNotEquals(a, a.copy(size = 101L))
++        assertNotEquals(a, a.copy(sha256 = "cd".repeat(32)))
++        assertNotEquals(a, a.copy(assetName = "nimivue-universal-beta.apk"))
++    }
++
++    private fun asset(name: String) = NimivueOtaAsset(name, 100L, "sha256:$digest", "uploaded")
++}
+diff --git a/scripts/installer_security_test.py b/scripts/installer_security_test.py
+index 61a4646..f8f1e3d 100644
+--- a/scripts/installer_security_test.py
++++ b/scripts/installer_security_test.py
+@@ -105,9 +105,11 @@ class InstallerSecurityTest(unittest.TestCase):
+ 
+     def test_withdrawn_or_changed_ota_is_rejected_at_install(self):
+         client = (JAVA / "tachiyomi/data/updater/NimivueBetaUpdateClient.kt").read_text()
+-        install = client.split("suspend fun install(context: Context, update: NimivueBetaUpdate) {", 1)[1].split("fun installIntent", 1)[0]
+-        self.assertLess(install.index("check(findVersion(context, update.versionCode) == update)"), install.index("context.startActivity(installIntent(context, file))"))
++        install = client.split("suspend fun install(", 1)[1].split("fun installIntent", 1)[0]
++        self.assertLess(install.index("check(findVersion(context, update.versionCode, selection) == update)"), install.index("context.startActivity(installIntent(context, file))"))
+         self.assertIn("check(verified(context, update, it))", install)
++        self.assertIn("check(update.channel == selection.channel)", install)
++        self.assertLess(install.index("NimivueOtaSelectionStore.runIfCurrent(context, selection)"), install.index("context.startActivity(installIntent(context, file))"))
+ 
+ if __name__ == "__main__":
+     unittest.main()

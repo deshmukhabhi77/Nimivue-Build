@@ -1,0 +1,42 @@
+{
+  "app/build.gradle.kts": {
+    "before": "826a10111b4adc9ae6b1041b3e49cae6e19724abc2f90ab79d6ee10bf7d5c8cd",
+    "after": "3598ebb01a9af921992140be6eb3ef44f9d75d8a5e71beefb6817ba5647f06c8"
+  },
+  "app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueBetaUpdatesContent.kt": {
+    "before": "4f946b875b7830fbb8b9fc1d6eb79675de10988d24f5c503ada06cdc696dad84",
+    "after": "696d00d0069df98034d42c518a34ed7b0ae23322878b62e6d1f23ca8664c7048"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt": {
+    "before": "93fdd0f6ccb4526e6be9eb571aa11aaf56450c95e7ce4f673e11d94aeb89f5c3",
+    "after": "4d02c95d50790dce19b983d70d1d10160e03f66a27c25aa0f8cb7ab71c4260f4"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdatePolicy.kt": {
+    "before": "3d3d95b65da809389fa3590b37e0174db686e540ded09fe9999022cf1f47ee84",
+    "after": "ff59df45291139581bc087d73395071e4d13bfb4d160feae776d3ddaaccfc19f"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt": {
+    "before": "e39e3b7d05ba96d3d332a33a3a49180723c588d03624ff7f24eb0dba0c8ec165",
+    "after": "65b6e0a19bc931c62cf1b3e202253c89514b26cc412a8753de1511ef26167666"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueOtaChannel.kt": {
+    "before": null,
+    "after": "d344e7d258e1a8a69da7964adadd5b37ea8d3de5d9ac50d2a8d1ec58f19abe77"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueOtaSelectionStore.kt": {
+    "before": null,
+    "after": "6a97f2ca1bc41dcf27a7becc10f6fec27ec3a20760a8a7ac5e1f3f57fc15f1c8"
+  },
+  "app/src/main/res/values/nimivue_brand.xml": {
+    "before": "3e2b3c01328d8c3dafce805ff9bd5a9f152c4e7f73e30a06ef4b1d6ec83688ad",
+    "after": "6262ce297d684dbdcfab5e2be111edbb0bc8bd4b0544039b33315b8cb0d2d7c5"
+  },
+  "app/src/test/java/eu/kanade/tachiyomi/data/updater/NimivueOtaChannelTest.kt": {
+    "before": null,
+    "after": "2e491624bbd07a7e3777dcad32fc15ac4ad85652216649985f43a0a41d43f5f5"
+  },
+  "scripts/installer_security_test.py": {
+    "before": "ddd2c8e0478194b59a150673a5f3ea95670aeb53dd02cf995c44147dbd4c26b3",
+    "after": "fd340fa2facf328e04b420e37cc2a6b023a151d65a5f4f2d5ffb13d1e7a1b5f4"
+  }
+}
