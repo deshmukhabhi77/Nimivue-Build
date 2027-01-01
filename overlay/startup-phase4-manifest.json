@@ -1,0 +1,26 @@
+{
+  "app/src/main/java/eu/kanade/tachiyomi/ui/main/LaunchSplashPolicy.kt": {
+    "before": "c7e0c017d380cf1f197ae0037faf4a2129c8e4ace402881743951b45cc704d83",
+    "after": "517992c86b6fc7ee95d4cbff6e75db49bdc67f5f0ae5e788d8e20deb9e018a39"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/main/MainActivity.kt": {
+    "before": "bfaf2465e63ae4128d11df9e02083df43ca7ecfd7e6f3ac68c9a90eff8bc1fa4",
+    "after": "e53c58438e103377f5b12b53fb8641ccbe5e37371ee696971f088d0c6a33ef51"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/main/StartupExtensionCheckGate.kt": {
+    "before": null,
+    "after": "fc583beec013cf2a95b41f313d29e2c0d02690d4e08a2a9abd5025b7093ba6f0"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/main/StartupExtensionUpdateMaintenance.kt": {
+    "before": null,
+    "after": "fc194a7a6741fb3b28da8e017908580ff0fb10f78756f5d9f32e2931df842560"
+  },
+  "app/src/test/java/eu/kanade/tachiyomi/ui/main/LaunchSplashPolicyTest.kt": {
+    "before": "f608417c8361c95fd3cf97df7465a2e84f1a8ec0a1ea8158ba6afb3377c617f3",
+    "after": "f682aeb1c17ac6d6963cc948c91995a2f00daddcac5a32790aac0d72e16bb2e9"
+  },
+  "app/src/test/java/eu/kanade/tachiyomi/ui/main/StartupExtensionCheckGateTest.kt": {
+    "before": null,
+    "after": "ec177b543d035143fd0ad514ca8e41d6b878ce2c63210c1c90c316bbcf1e90c5"
+  }
+}

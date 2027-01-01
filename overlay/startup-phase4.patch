@@ -1,0 +1,396 @@
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/main/LaunchSplashPolicy.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/main/LaunchSplashPolicy.kt
+index 23c7667..ab89155 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/main/LaunchSplashPolicy.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/main/LaunchSplashPolicy.kt
+@@ -1,6 +1,5 @@
+ package eu.kanade.tachiyomi.ui.main
+ 
+-private const val SPLASH_MIN_DURATION = 500L
+ private const val SPLASH_MAX_DURATION = 5_000L
+ 
+ /**
+@@ -17,5 +16,5 @@ internal inline fun completeInitialLaunch(
+ }
+ 
+ internal fun shouldKeepLaunchSplash(ready: Boolean, elapsedMillis: Long): Boolean {
+-    return elapsedMillis <= SPLASH_MIN_DURATION || (!ready && elapsedMillis <= SPLASH_MAX_DURATION)
++    return !ready && elapsedMillis <= SPLASH_MAX_DURATION
+ }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/main/MainActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/main/MainActivity.kt
+index 58c260e..57b5728 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/main/MainActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/main/MainActivity.kt
+@@ -54,7 +54,9 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+ import androidx.core.util.Consumer
+ import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+ import androidx.interpolator.view.animation.LinearOutSlowInInterpolator
++import androidx.lifecycle.Lifecycle
+ import androidx.lifecycle.lifecycleScope
++import androidx.lifecycle.repeatOnLifecycle
+ import cafe.adriel.voyager.navigator.LocalNavigator
+ import cafe.adriel.voyager.navigator.Navigator
+ import cafe.adriel.voyager.navigator.NavigatorDisposeBehavior
+@@ -85,8 +87,6 @@ import eu.kanade.tachiyomi.data.updater.AppUpdateDownloadJob
+ import eu.kanade.tachiyomi.data.updater.NimivueBetaUpdateClient
+ import eu.kanade.tachiyomi.data.updater.NimivueBetaUpdateWork
+ import eu.kanade.tachiyomi.data.updater.RELEASE_URL
+-import eu.kanade.tachiyomi.extension.anime.api.AnimeExtensionApi
+-import eu.kanade.tachiyomi.extension.manga.api.MangaExtensionApi
+ import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
+ import eu.kanade.tachiyomi.ui.browse.anime.source.browse.BrowseAnimeSourceScreen
+ import eu.kanade.tachiyomi.ui.browse.anime.source.globalsearch.GlobalAnimeSearchScreen
+@@ -107,6 +107,7 @@ import eu.kanade.tachiyomi.util.system.openInBrowser
+ import eu.kanade.tachiyomi.util.system.toast
+ import eu.kanade.tachiyomi.util.view.setComposeContent
+ import kotlinx.coroutines.channels.awaitClose
++import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.callbackFlow
+ import kotlinx.coroutines.flow.collectLatest
+ import kotlinx.coroutines.flow.drop
+@@ -116,11 +117,14 @@ import kotlinx.coroutines.flow.launchIn
+ import kotlinx.coroutines.flow.onEach
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
+ import kotlinx.coroutines.withTimeoutOrNull
+ import logcat.LogPriority
+ import mihon.core.migration.Migrator
+ import tachiyomi.core.common.i18n.stringResource
+ import tachiyomi.core.common.util.lang.launchIO
++import tachiyomi.core.common.util.lang.withIOContext
+ import tachiyomi.core.common.util.lang.withUIContext
+ import tachiyomi.core.common.util.system.logcat
+ import tachiyomi.domain.entries.anime.interactor.GetAnime
+@@ -371,21 +375,23 @@ class MainActivity : BaseActivity() {
+         val context = LocalContext.current
+ 
+         // Retire downloads queued by previous versions before scheduling verified updates.
++        // WorkManager and legacy file cleanup do not need the main thread.
+         LaunchedEffect(Unit) {
+-            AppUpdateDownloadJob.stop(context.applicationContext)
+-            if (NimivueBetaUpdateClient.enabled) {
+-                NimivueBetaUpdateWork.schedule(context.applicationContext)
+-                return@LaunchedEffect
++            withIOContext {
++                otaStartupMutex.withLock {
++                    AppUpdateDownloadJob.stop(context.applicationContext)
++                    if (NimivueBetaUpdateClient.enabled) {
++                        NimivueBetaUpdateWork.schedule(context.applicationContext)
++                    }
++                }
+             }
+         }
+ 
+-        // Extensions updates
++        // Avoid competing with launch or playback for network, CPU and storage.
+         LaunchedEffect(Unit) {
+-            try {
+-                AnimeExtensionApi().checkForUpdates(context)
+-                MangaExtensionApi().checkForUpdates(context)
+-            } catch (e: Exception) {
+-                logcat(LogPriority.ERROR, e)
++            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
++                delay(StartupExtensionCheckGate.FOREGROUND_DELAY_MILLIS)
++                StartupExtensionUpdateMaintenance.check(context.applicationContext)
+             }
+         }
+     }
+@@ -592,6 +598,7 @@ class MainActivity : BaseActivity() {
+         const val SAVED_STATE_ANIME_KEY = "saved_state_anime_key"
+         const val SAVED_STATE_EPISODE_KEY = "saved_state_episode_key"
+ 
++        private val otaStartupMutex = Mutex()
+         private var externalPlayerResult: ActivityResultLauncher<Intent>? = null
+ 
+         suspend fun startPlayerActivity(
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/main/StartupExtensionCheckGate.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/main/StartupExtensionCheckGate.kt
+new file mode 100644
+index 0000000..fc306de
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/main/StartupExtensionCheckGate.kt
+@@ -0,0 +1,53 @@
++package eu.kanade.tachiyomi.ui.main
++
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++
++internal data class StartupExtensionCheckHistory(
++    val lastAttemptMillis: Long,
++    val lastCompletedMillis: Long,
++)
++
++/** Serializes automatic launch checks across activity recreation and limits repeated attempts. */
++internal class StartupExtensionCheckGate {
++    private val mutex = Mutex()
++
++    suspend fun runIfDue(
++        nowMillis: () -> Long,
++        readHistory: () -> StartupExtensionCheckHistory,
++        eligible: () -> Boolean,
++        recordAttempt: (Long) -> Unit,
++        recordCompletion: (Long) -> Unit,
++        check: suspend () -> Unit,
++    ): Boolean = mutex.withLock {
++        currentCoroutineContext().ensureActive()
++        val now = nowMillis()
++        val history = readHistory()
++        if (!isDue(now, history) || !eligible()) return@withLock false
++
++        // Persist before checking so cancellation, retries and restarts do not create a request storm.
++        recordAttempt(now)
++        check()
++        currentCoroutineContext().ensureActive()
++        recordCompletion(nowMillis())
++        true
++    }
++
++    companion object {
++        const val FOREGROUND_DELAY_MILLIS = 2_000L
++        const val COMPLETED_INTERVAL_MILLIS = 12L * 60 * 60 * 1_000
++        const val RETRY_INTERVAL_MILLIS = 30L * 60 * 1_000
++
++        private fun recent(now: Long, last: Long, interval: Long): Boolean {
++            // A future timestamp must not suppress updates indefinitely after clock correction.
++            return last > 0 && last <= now && now - last < interval
++        }
++
++        fun isDue(now: Long, history: StartupExtensionCheckHistory): Boolean {
++            return !recent(now, history.lastCompletedMillis, COMPLETED_INTERVAL_MILLIS) &&
++                !recent(now, history.lastAttemptMillis, RETRY_INTERVAL_MILLIS)
++        }
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/main/StartupExtensionUpdateMaintenance.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/main/StartupExtensionUpdateMaintenance.kt
+new file mode 100644
+index 0000000..8c0dd8d
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/main/StartupExtensionUpdateMaintenance.kt
+@@ -0,0 +1,54 @@
++package eu.kanade.tachiyomi.ui.main
++
++import android.content.Context
++import eu.kanade.tachiyomi.extension.anime.api.AnimeExtensionApi
++import eu.kanade.tachiyomi.extension.manga.api.MangaExtensionApi
++import eu.kanade.tachiyomi.util.system.activeNetworkState
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
++import logcat.LogPriority
++import tachiyomi.core.common.util.lang.withIOContext
++import tachiyomi.core.common.util.system.logcat
++
++/** Only automatic launch checks are throttled; extension browsing and manual actions stay unchanged. */
++internal object StartupExtensionUpdateMaintenance {
++    private val gate = StartupExtensionCheckGate()
++
++    private enum class Family(val key: String) {
++        ANIME("anime"),
++        MANGA("manga"),
++    }
++
++    suspend fun check(context: Context) = withIOContext {
++        val appContext = context.applicationContext
++        val prefs = appContext.getSharedPreferences("nimivue_startup_maintenance", Context.MODE_PRIVATE)
++        for (family in Family.entries) {
++            val attemptKey = "${family.key}_attempt"
++            val completedKey = "${family.key}_completed"
++            try {
++                gate.runIfDue(
++                    nowMillis = System::currentTimeMillis,
++                    readHistory = {
++                        StartupExtensionCheckHistory(
++                            lastAttemptMillis = prefs.getLong(attemptKey, 0L),
++                            lastCompletedMillis = prefs.getLong(completedKey, 0L),
++                        )
++                    },
++                    eligible = { appContext.activeNetworkState().isOnline },
++                    recordAttempt = { prefs.edit().putLong(attemptKey, it).apply() },
++                    recordCompletion = { prefs.edit().putLong(completedKey, it).apply() },
++                    check = {
++                        when (family) {
++                            Family.ANIME -> AnimeExtensionApi().checkForUpdates(appContext)
++                            Family.MANGA -> MangaExtensionApi().checkForUpdates(appContext)
++                        }
++                    },
++                )
++            } catch (e: Exception) {
++                // Stop a cancelled foreground session; isolate a source-local error or timeout.
++                currentCoroutineContext().ensureActive()
++                logcat(LogPriority.ERROR, e) { "Automatic ${family.key} extension update check failed" }
++            }
++        }
++    }
++}
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/ui/main/LaunchSplashPolicyTest.kt b/app/src/test/java/eu/kanade/tachiyomi/ui/main/LaunchSplashPolicyTest.kt
+index 61af2eb..9415967 100644
+--- a/app/src/test/java/eu/kanade/tachiyomi/ui/main/LaunchSplashPolicyTest.kt
++++ b/app/src/test/java/eu/kanade/tachiyomi/ui/main/LaunchSplashPolicyTest.kt
+@@ -47,14 +47,15 @@ class LaunchSplashPolicyTest {
+     }
+ 
+     @Test
+-    fun retainsMinimumSplashDuration() {
+-        assertTrue(shouldKeepLaunchSplash(ready = true, elapsedMillis = 0L))
+-        assertTrue(shouldKeepLaunchSplash(ready = true, elapsedMillis = 500L))
++    fun releasesImmediatelyWhenStartupIsReady() {
++        assertFalse(shouldKeepLaunchSplash(ready = true, elapsedMillis = 0L))
++        assertFalse(shouldKeepLaunchSplash(ready = true, elapsedMillis = 500L))
+         assertFalse(shouldKeepLaunchSplash(ready = true, elapsedMillis = 501L))
+     }
+ 
+     @Test
+     fun retainsMaximumWaitIfStartupIsNotReady() {
++        assertTrue(shouldKeepLaunchSplash(ready = false, elapsedMillis = 0L))
+         assertTrue(shouldKeepLaunchSplash(ready = false, elapsedMillis = 501L))
+         assertTrue(shouldKeepLaunchSplash(ready = false, elapsedMillis = 5_000L))
+         assertFalse(shouldKeepLaunchSplash(ready = false, elapsedMillis = 5_001L))
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/ui/main/StartupExtensionCheckGateTest.kt b/app/src/test/java/eu/kanade/tachiyomi/ui/main/StartupExtensionCheckGateTest.kt
+new file mode 100644
+index 0000000..454ead9
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/tachiyomi/ui/main/StartupExtensionCheckGateTest.kt
+@@ -0,0 +1,142 @@
++package eu.kanade.tachiyomi.ui.main
++
++import kotlinx.coroutines.CompletableDeferred
++import kotlinx.coroutines.awaitCancellation
++import kotlinx.coroutines.cancelAndJoin
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.test.runCurrent
++import kotlinx.coroutines.test.runTest
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class StartupExtensionCheckGateTest {
++    private class History {
++        var time = 1_000_000_000L
++        var attempt = 0L
++        var completed = 0L
++        var online = true
++        var checks = 0
++
++        suspend fun run(
++            gate: StartupExtensionCheckGate,
++            check: suspend () -> Unit = {},
++        ): Boolean = gate.runIfDue(
++            nowMillis = { time },
++            readHistory = { StartupExtensionCheckHistory(attempt, completed) },
++            eligible = { online },
++            recordAttempt = { attempt = it },
++            recordCompletion = { completed = it },
++            check = {
++                checks++
++                check()
++            },
++        )
++    }
++
++    @Test
++    fun firstEligibleRunRecordsAttemptAndCompletion() = runTest {
++        val history = History()
++        val gate = StartupExtensionCheckGate()
++        assertTrue(history.run(gate))
++        assertEquals(history.time, history.attempt)
++        assertEquals(history.time, history.completed)
++        assertEquals(1, history.checks)
++    }
++
++    @Test
++    fun completedCheckIsThrottledAcrossNewGateInstances() = runTest {
++        val history = History()
++        assertTrue(history.run(StartupExtensionCheckGate()))
++        history.time += StartupExtensionCheckGate.COMPLETED_INTERVAL_MILLIS - 1L
++        assertFalse(history.run(StartupExtensionCheckGate()))
++        history.time++
++        assertTrue(history.run(StartupExtensionCheckGate()))
++        assertEquals(2, history.checks)
++    }
++
++    @Test
++    fun failedAttemptRetriesOnlyAfterBackoff() = runTest {
++        val history = History()
++        val gate = StartupExtensionCheckGate()
++        val failure = runCatching { history.run(gate) { error("network failure") } }
++        assertTrue(failure.isFailure)
++        assertEquals(history.time, history.attempt)
++        assertEquals(0L, history.completed)
++        history.time += StartupExtensionCheckGate.RETRY_INTERVAL_MILLIS - 1L
++        assertFalse(history.run(gate))
++        history.time++
++        assertTrue(history.run(gate))
++        assertEquals(2, history.checks)
++    }
++
++    @Test
++    fun offlineCheckDoesNotConsumeRetryBudget() = runTest {
++        val history = History()
++        val gate = StartupExtensionCheckGate()
++        history.online = false
++        assertFalse(history.run(gate))
++        assertEquals(0L, history.attempt)
++        assertEquals(0, history.checks)
++        history.online = true
++        assertTrue(history.run(gate))
++    }
++
++    @Test
++    fun cancelledCheckRetainsAttemptButDoesNotMarkCompletion() = runTest {
++        val history = History()
++        val gate = StartupExtensionCheckGate()
++        val started = CompletableDeferred<Unit>()
++        val job = launch {
++            history.run(gate) {
++                started.complete(Unit)
++                awaitCancellation()
++            }
++        }
++        started.await()
++        job.cancelAndJoin()
++        assertEquals(0L, history.completed)
++        assertFalse(history.run(gate))
++        history.time += StartupExtensionCheckGate.RETRY_INTERVAL_MILLIS
++        assertTrue(history.run(gate))
++    }
++
++    @Test
++    fun overlappingLaunchesDoNotDuplicateAutomaticChecks() = runTest {
++        val history = History()
++        val gate = StartupExtensionCheckGate()
++        val finish = CompletableDeferred<Unit>()
++        val first = launch { history.run(gate) { finish.await() } }
++        runCurrent()
++        val second = launch { assertFalse(history.run(gate)) }
++        runCurrent()
++        assertEquals(1, history.checks)
++        finish.complete(Unit)
++        first.join()
++        second.join()
++        assertEquals(1, history.checks)
++    }
++
++    @Test
++    fun animeAndMangaHistoriesAreIndependent() = runTest {
++        val anime = History()
++        val manga = History()
++        val gate = StartupExtensionCheckGate()
++        assertTrue(anime.run(gate))
++        assertTrue(manga.run(gate))
++        assertFalse(anime.run(gate))
++        assertFalse(manga.run(gate))
++        assertEquals(1, anime.checks)
++        assertEquals(1, manga.checks)
++    }
++
++    @Test
++    fun futureTimestampsFromClockCorrectionDoNotBlockChecks() = runTest {
++        val history = History()
++        assertTrue(history.run(StartupExtensionCheckGate()))
++        history.time -= 1L
++        assertTrue(history.run(StartupExtensionCheckGate()))
++        assertEquals(2, history.checks)
++    }
++}
