@@ -1,0 +1,1601 @@
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallQueue.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallQueue.kt
+new file mode 100644
+index 0000000..3e642c6
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallQueue.kt
+@@ -0,0 +1,35 @@
++package eu.kanade.tachiyomi.extension
++
++/** Main-thread-owned FIFO. An empty pending list is not idle while an install is active. */
++internal class ExtensionInstallQueue<T : Any>(private val idOf: (T) -> Long) {
++    private val pending = ArrayDeque<T>()
++    var active: T? = null
++        private set
++
++    val isIdle: Boolean
++        get() = active == null && pending.isEmpty()
++
++    fun enqueue(entry: T): Boolean {
++        if (find(idOf(entry)) != null) return false
++        pending.addLast(entry)
++        return true
++    }
++
++    fun startNext(): T? {
++        if (active != null) return null
++        return pending.removeFirstOrNull()?.also { active = it }
++    }
++
++    fun find(id: Long): T? = active?.takeIf { idOf(it) == id } ?: pending.find { idOf(it) == id }
++
++    fun removePending(entry: T): Boolean = pending.remove(entry)
++
++    fun completeActive(): T? = active.also { active = null }
++
++    fun drain(): List<T> {
++        val entries = listOfNotNull(active) + pending
++        active = null
++        pending.clear()
++        return entries
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallUiState.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallUiState.kt
+new file mode 100644
+index 0000000..77703e0
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionInstallUiState.kt
+@@ -0,0 +1,43 @@
++package eu.kanade.tachiyomi.extension
++
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.asStateFlow
++
++/** Claims each visible package once and retains failed rows for explicit retry. */
++internal class ExtensionInstallUiState {
++    private val active = mutableMapOf<String, Job>()
++    private val mutableSteps = MutableStateFlow<Map<String, InstallStep>>(emptyMap())
++    val steps = mutableSteps.asStateFlow()
++
++    @Synchronized
++    fun begin(key: String, job: Job): Boolean {
++        if (key in active) return false
++        active[key] = job
++        mutableSteps.value = mutableSteps.value + (key to InstallStep.Pending)
++        return true
++    }
++
++    @Synchronized
++    fun update(key: String, step: InstallStep) {
++        if (key in active) mutableSteps.value = mutableSteps.value + (key to step)
++    }
++
++    fun cancel(key: String) {
++        val job = synchronized(this) { active[key] }
++        job?.cancel()
++    }
++
++    @Synchronized
++    fun finish(key: String) {
++        if (active.remove(key) == null) return
++        if (mutableSteps.value[key] != InstallStep.Error) mutableSteps.value = mutableSteps.value - key
++    }
++
++    companion object {
++        // These synthetic source-row identifiers are for presentation only; never use them for trust.
++        fun rowKey(packageName: String, singleSourceId: Long?): String {
++            return if (singleSourceId == null) packageName else packageName.removeSuffix("-$singleSourceId")
++        }
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionSessionCopy.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionSessionCopy.kt
+new file mode 100644
+index 0000000..3523998
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionSessionCopy.kt
+@@ -0,0 +1,26 @@
++package eu.kanade.tachiyomi.extension
++
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
++import java.io.InputStream
++import java.io.OutputStream
++
++/** Copy exactly the verified staged APK size, checking cancellation between bounded reads. */
++internal object ExtensionSessionCopy {
++    suspend fun copy(input: InputStream, output: OutputStream, expectedBytes: Long) {
++        require(ExtensionArtifactPolicy.validSize(expectedBytes))
++        val buffer = ByteArray(64 * 1024)
++        var copied = 0L
++        while (true) {
++            currentCoroutineContext().ensureActive()
++            val count = input.read(buffer)
++            if (count < 0) break
++            currentCoroutineContext().ensureActive()
++            check(count > 0 && copied + count <= expectedBytes) { "Invalid extension APK size" }
++            output.write(buffer, 0, count)
++            copied += count
++        }
++        currentCoroutineContext().ensureActive()
++        check(copied == expectedBytes) { "Incomplete extension APK" }
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt
+index 63a2437..778e8cd 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/AnimeExtensionManager.kt
+@@ -289,6 +289,8 @@ class AnimeExtensionManager(
+      *
+      * @param downloadId The id of the download.
+      */
++    internal fun isInstallActive(downloadId: Long): Boolean = installer.isInstallActive(downloadId)
++
+     fun setInstalling(downloadId: Long) {
+         installer.updateInstallStep(downloadId, InstallStep.Installing)
+     }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/installer/InstallerAnime.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/installer/InstallerAnime.kt
+index dd781f0..7239b7e 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/installer/InstallerAnime.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/installer/InstallerAnime.kt
+@@ -8,11 +8,10 @@ import android.content.IntentFilter
+ import android.net.Uri
+ import androidx.annotation.CallSuper
+ import androidx.localbroadcastmanager.content.LocalBroadcastManager
++import eu.kanade.tachiyomi.extension.ExtensionInstallQueue
+ import eu.kanade.tachiyomi.extension.InstallStep
+ import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
+ import uy.kohesive.injekt.injectLazy
+-import java.util.Collections
+-import java.util.concurrent.atomic.AtomicReference
+ 
+ /**
+  * Base implementation class for extension installer. To be used inside a foreground [Service].
+@@ -21,8 +20,7 @@ abstract class InstallerAnime(private val service: Service) {
+ 
+     private val extensionManager: AnimeExtensionManager by injectLazy()
+ 
+-    private var waitingInstall = AtomicReference<Entry>(null)
+-    private val queue = Collections.synchronizedList(mutableListOf<Entry>())
++    private val queue = ExtensionInstallQueue<Entry> { it.downloadId }
+ 
+     private val cancelReceiver = object : BroadcastReceiver() {
+         override fun onReceive(context: Context, intent: Intent) {
+@@ -45,7 +43,7 @@ abstract class InstallerAnime(private val service: Service) {
+      * @param uri Uri of APK to install
+      */
+     fun addToQueue(downloadId: Long, uri: Uri) {
+-        queue.add(Entry(downloadId, uri))
++        if (extensionManager.isInstallActive(downloadId)) queue.enqueue(Entry(downloadId, uri))
+         checkQueue()
+     }
+ 
+@@ -73,13 +71,13 @@ abstract class InstallerAnime(private val service: Service) {
+ 
+     /**
+      * Tells the queue to continue processing the next entry and updates the install step
+-     * of the completed entry ([waitingInstall]) to [ExtensionManager].
++     * of the completed entry ([ExtensionInstallQueue.active]) to [ExtensionManager].
+      *
+      * @param resultStep new install step for the processed entry.
+-     * @see waitingInstall
++     * @see ExtensionInstallQueue.active
+      */
+     fun continueQueue(resultStep: InstallStep) {
+-        val completedEntry = waitingInstall.getAndSet(null)
++        val completedEntry = queue.completeActive()
+         if (completedEntry != null) {
+             extensionManager.updateInstallStep(completedEntry.downloadId, resultStep)
+             checkQueue()
+@@ -93,18 +91,16 @@ abstract class InstallerAnime(private val service: Service) {
+      * @see ready
+      */
+     fun checkQueue() {
+-        if (!ready) {
+-            return
+-        }
+-        if (queue.isEmpty()) {
+-            service.stopSelf()
+-            return
+-        }
+-        val nextEntry = queue.first()
+-        if (waitingInstall.compareAndSet(null, nextEntry)) {
+-            queue.removeAt(0)
+-            processEntry(nextEntry)
++        if (!ready || queue.active != null) return
++        while (!queue.isIdle) {
++            val entry = queue.startNext() ?: break
++            if (isActiveDownload(entry)) {
++                processEntry(entry)
++                return
++            }
++            queue.completeActive()
+         }
++        if (queue.isIdle) service.stopSelf()
+     }
+ 
+     /**
+@@ -113,12 +109,12 @@ abstract class InstallerAnime(private val service: Service) {
+     @CallSuper
+     open fun onDestroy() {
+         LocalBroadcastManager.getInstance(service).unregisterReceiver(cancelReceiver)
+-        queue.forEach { extensionManager.updateInstallStep(it.downloadId, InstallStep.Error) }
+-        queue.clear()
+-        waitingInstall.set(null)
++        queue.drain().forEach { extensionManager.updateInstallStep(it.downloadId, InstallStep.Error) }
+     }
+ 
+-    protected fun getActiveEntry(): Entry? = waitingInstall.get()
++    protected fun getActiveEntry(): Entry? = queue.active
++
++    protected fun isActiveDownload(entry: Entry): Boolean = extensionManager.isInstallActive(entry.downloadId)
+ 
+     /**
+      * Cancels queue for the provided download ID if exists.
+@@ -126,18 +122,11 @@ abstract class InstallerAnime(private val service: Service) {
+      * @param downloadId Download ID as known by [ExtensionManager]
+      */
+     private fun cancelQueue(downloadId: Long) {
+-        val waitingInstall = this.waitingInstall.get()
+-        val toCancel = queue.find { it.downloadId == downloadId }
+-            ?: waitingInstall?.takeIf { it.downloadId == downloadId }
+-            ?: return
+-        if (cancelEntry(toCancel)) {
+-            queue.remove(toCancel)
+-            if (waitingInstall == toCancel) {
+-                // Currently processing removed entry, continue queue
+-                this.waitingInstall.set(null)
+-                checkQueue()
+-            }
++        val entry = queue.find(downloadId) ?: return
++        if (cancelEntry(entry)) {
++            if (queue.active == entry) queue.completeActive() else queue.removePending(entry)
+             extensionManager.updateInstallStep(downloadId, InstallStep.Idle)
++            checkQueue()
+         }
+     }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/installer/PackageInstallerInstallerAnime.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/installer/PackageInstallerInstallerAnime.kt
+index 711b2c8..19615ce 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/installer/PackageInstallerInstallerAnime.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/installer/PackageInstallerInstallerAnime.kt
+@@ -12,11 +12,21 @@ import android.content.pm.PackageInstaller
+ import android.content.pm.PackageManager
+ import android.os.Build
+ import androidx.core.content.ContextCompat
++import eu.kanade.tachiyomi.extension.ExtensionArtifactPolicy
+ import eu.kanade.tachiyomi.extension.ExtensionInstallSecurityPolicy
++import eu.kanade.tachiyomi.extension.ExtensionSessionCopy
+ import eu.kanade.tachiyomi.extension.InstallStep
+-import eu.kanade.tachiyomi.util.lang.use
+ import eu.kanade.tachiyomi.util.system.getParcelableExtraCompat
+ import eu.kanade.tachiyomi.util.system.getUriSize
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.ensureActive
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
+ import logcat.LogPriority
+ import tachiyomi.core.common.util.system.logcat
+ 
+@@ -36,6 +46,12 @@ class PackageInstallerInstallerAnime(private val service: Service) : InstallerAn
+ 
+             when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
++                    val entry = getActiveEntry()
++                    if (entry == null || !isActiveDownload(entry)) {
++                        abortActiveSession()
++                        continueQueue(InstallStep.Idle)
++                        return
++                    }
+                     val userAction = intent.getParcelableExtraCompat<Intent>(Intent.EXTRA_INTENT)
+                     userAction?.apply {
+                         // A confirmation callback never needs to delegate our URI grants.
+@@ -78,6 +94,8 @@ class PackageInstallerInstallerAnime(private val service: Service) : InstallerAn
+     }
+ 
+     private var activeSession: Pair<Entry, Int>? = null
++    private val installScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
++    private var prepareJob: Job? = null
+ 
+     private fun finishSession(step: InstallStep) {
+         activeSession = null
+@@ -95,56 +113,82 @@ class PackageInstallerInstallerAnime(private val service: Service) : InstallerAn
+ 
+     override fun processEntry(entry: Entry) {
+         super.processEntry(entry)
+-        activeSession = null
+-        try {
+-            val installParams = PackageInstaller.SessionParams(
+-                PackageInstaller.SessionParams.MODE_FULL_INSTALL,
+-            )
+-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+-                installParams.setRequireUserAction(
+-                    PackageInstaller.SessionParams.USER_ACTION_REQUIRED,
++        prepareJob = installScope.launch {
++            try {
++                val fileSize = withContext(Dispatchers.IO) {
++                    val size = checkNotNull(service.getUriSize(entry.uri))
++                    check(ExtensionArtifactPolicy.validSize(size))
++                    size
++                }
++                ensureActive()
++                if (!isActiveDownload(entry)) {
++                    continueQueue(InstallStep.Idle)
++                    return@launch
++                }
++                val installParams = PackageInstaller.SessionParams(
++                    PackageInstaller.SessionParams.MODE_FULL_INSTALL,
+                 )
+-            }
+-            val fileSize = service.getUriSize(entry.uri) ?: throw IllegalStateException()
+-            installParams.setSize(fileSize)
+-            activeSession = entry to packageInstaller.createSession(installParams)
+-
+-            val inputStream = service.contentResolver.openInputStream(entry.uri) ?: throw IllegalStateException()
+-            val session = packageInstaller.openSession(activeSession!!.second)
+-            val outputStream = session.openWrite(entry.downloadId.toString(), 0, fileSize)
+-            session.use {
+-                arrayOf(inputStream, outputStream).use {
+-                    inputStream.copyTo(outputStream)
+-                    session.fsync(outputStream)
++                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
++                    installParams.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
++                }
++                installParams.setSize(fileSize)
++                val sessionId = packageInstaller.createSession(installParams)
++                activeSession = entry to sessionId
++
++                withContext(Dispatchers.IO) {
++                    packageInstaller.openSession(sessionId).use { session ->
++                        val input = checkNotNull(service.contentResolver.openInputStream(entry.uri))
++                        input.use { source ->
++                            session.openWrite(entry.downloadId.toString(), 0, fileSize).use { output ->
++                                ExtensionSessionCopy.copy(source, output, fileSize)
++                                session.fsync(output)
++                            }
++                        }
++                    }
+                 }
+ 
+-                val intentSender = PendingIntent.getBroadcast(
+-                    service,
+-                    activeSession!!.second,
+-                    Intent(INSTALL_ACTION).setPackage(service.packageName),
+-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0,
+-                ).intentSender
+-                session.commit(intentSender)
++                // Commit only on the serialized service thread, after the verified bytes have been copied.
++                ensureActive()
++                if (activeSession != (entry to sessionId)) return@launch
++                if (!isActiveDownload(entry)) {
++                    abortActiveSession()
++                    continueQueue(InstallStep.Idle)
++                    return@launch
++                }
++                packageInstaller.openSession(sessionId).use { session ->
++                    val intentSender = PendingIntent.getBroadcast(
++                        service,
++                        sessionId,
++                        Intent(INSTALL_ACTION).setPackage(service.packageName),
++                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0,
++                    ).intentSender
++                    session.commit(intentSender)
++                }
++            } catch (e: CancellationException) {
++                throw e
++            } catch (e: Exception) {
++                ensureActive()
++                if (getActiveEntry() == entry) {
++                    logcat(LogPriority.ERROR, e) { "Failed to prepare extension install ${entry.downloadId}" }
++                    abortActiveSession()
++                    continueQueue(InstallStep.Error)
++                }
+             }
+-        } catch (e: Exception) {
+-            logcat(LogPriority.ERROR, e) { "Failed to install extension ${entry.downloadId} ${entry.uri}" }
+-            abortActiveSession()
+-            continueQueue(InstallStep.Error)
+         }
+     }
+ 
+     override fun cancelEntry(entry: Entry): Boolean {
+-        activeSession?.let { (activeEntry, _) ->
+-            if (activeEntry == entry) {
+-                abortActiveSession()
+-                continueQueue(InstallStep.Idle)
+-                return false
+-            }
++        if (getActiveEntry() == entry) {
++            prepareJob?.cancel()
++            abortActiveSession()
++            continueQueue(InstallStep.Idle)
++            return false
+         }
+         return true
+     }
+ 
+     override fun onDestroy() {
++        installScope.cancel()
+         abortActiveSession()
+         service.unregisterReceiver(packageActionReceiver)
+         super.onDestroy()
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt
+index ca72d2b..22e5207 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/anime/util/AnimeExtensionInstaller.kt
+@@ -24,14 +24,17 @@ import eu.kanade.tachiyomi.util.storage.getUriCompat
+ import eu.kanade.tachiyomi.util.system.isPackageInstalled
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.NonCancellable
++import kotlinx.coroutines.currentCoroutineContext
+ import kotlinx.coroutines.delay
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.catch
+ import kotlinx.coroutines.flow.distinctUntilChanged
++import kotlinx.coroutines.flow.emitAll
+ import kotlinx.coroutines.flow.flow
+ import kotlinx.coroutines.flow.mapNotNull
+ import kotlinx.coroutines.flow.merge
+-import kotlinx.coroutines.flow.onCompletion
+ import kotlinx.coroutines.flow.transformWhile
+ import kotlinx.coroutines.withContext
+ import logcat.LogPriority
+@@ -76,62 +79,66 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+      * @param url The url of the apk.
+      * @param extension The extension to install.
+      */
+-    fun downloadAndInstall(url: String, extension: AnimeExtension.Available): Flow<InstallStep> {
++    fun downloadAndInstall(url: String, extension: AnimeExtension.Available): Flow<InstallStep> = flow {
+         val pkgName = extension.pkgName
++        var ownedId: Long? = null
++        try {
++            // Service/activity callbacks and download ownership maps are all confined to Main.
++            val state = withUIContext {
++                if (pkgName in activeDownloads) return@withUIContext null
++                val downloadUri = url.toUri()
++                if (downloadUri.scheme != "https" || downloadUri.host.isNullOrBlank()) return@withUIContext null
++                val request = DownloadManager.Request(downloadUri)
++                    .setTitle(extension.name)
++                    .setMimeType(APK_MIME)
++                    .setDestinationInExternalFilesDir(
++                        context,
++                        Environment.DIRECTORY_DOWNLOADS,
++                        "extension-${UUID.randomUUID()}.apk",
++                    )
++                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
++                val id = downloadManager.enqueue(request)
++                ownedId = id
++                activeDownloads[pkgName] = id
++                MutableStateFlow(InstallStep.Pending).also { downloadsStateFlows[id] = it }
++            }
++            val id = ownedId
++            if (id == null || state == null) {
++                emit(InstallStep.Error)
++                return@flow
++            }
+ 
+-        val oldDownload = activeDownloads[pkgName]
+-        if (oldDownload != null) {
+-            deleteDownload(pkgName)
+-        }
+-
+-        val downloadUri = url.toUri()
+-        if (downloadUri.scheme != "https" || downloadUri.host.isNullOrBlank()) {
+-            return flow { emit(InstallStep.Error) }
+-        }
+-        val request = DownloadManager.Request(downloadUri)
+-            .setTitle(extension.name)
+-            .setMimeType(APK_MIME)
+-            .setDestinationInExternalFilesDir(
+-                context,
+-                Environment.DIRECTORY_DOWNLOADS,
+-                "extension-${UUID.randomUUID()}.apk",
+-            )
+-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+-
+-        val id = downloadManager.enqueue(request)
+-        activeDownloads[pkgName] = id
+-
+-        val downloadStateFlow = MutableStateFlow(InstallStep.Pending)
+-        downloadsStateFlows[id] = downloadStateFlow
+-
+-        // Poll download status
+-        val pollStatusFlow = downloadStatusFlow(id).mapNotNull { downloadStatus ->
+-            // Map to our model
+-            when (downloadStatus) {
+-                DownloadManager.STATUS_PENDING -> InstallStep.Pending
+-                DownloadManager.STATUS_RUNNING -> InstallStep.Downloading
+-                DownloadManager.STATUS_FAILED -> InstallStep.Error
+-                DownloadManager.STATUS_SUCCESSFUL -> {
+-                    withUIContext { completeDownload(id, extension) }
+-                    null
++            val pollStatusFlow = downloadStatusFlow(id).mapNotNull { downloadStatus ->
++                when (downloadStatus) {
++                    DownloadManager.STATUS_PENDING -> InstallStep.Pending
++                    DownloadManager.STATUS_RUNNING -> InstallStep.Downloading
++                    DownloadManager.STATUS_FAILED -> InstallStep.Error
++                    DownloadManager.STATUS_SUCCESSFUL -> {
++                        withUIContext { completeDownload(id, extension) }
++                        null
++                    }
++                    else -> null
+                 }
+-                else -> null
+             }
+-        }
+-
+-        return merge(downloadStateFlow, pollStatusFlow).transformWhile {
+-            emit(it)
+-            // Stop when the application is installed or errors
+-            !it.isCompleted()
+-        }.onCompletion {
+-            // Always notify on main thread
++            emitAll(
++                merge(state, pollStatusFlow).transformWhile {
++                    emit(it)
++                    !it.isCompleted()
++                },
++            )
++        } finally {
++            // Also handles cancellation between enqueue and flow collection.
+             withContext(NonCancellable) {
+                 withUIContext {
+-                    // An older flow must never delete a newer download for the same package.
+-                    if (activeDownloads[pkgName] == id) deleteDownload(pkgName)
++                    // Never cancel a newer download for the same package.
++                    if (ownedId != null && activeDownloads[pkgName] == ownedId) cancelInstall(pkgName)
+                 }
+             }
+         }
++    }.catch { error ->
++        if (error is CancellationException) throw error
++        logcat(LogPriority.ERROR, error) { "Extension download or installation failed" }
++        emit(InstallStep.Error)
+     }
+ 
+     /**
+@@ -145,21 +152,25 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+ 
+         while (true) {
+             // Get the current download status
+-            val downloadStatus = downloadManager.query(query).use { cursor ->
+-                if (cursor.moveToFirst()) {
+-                    val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+-                    val received = cursor.getLong(
+-                        cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR),
+-                    )
+-                    if (total > ExtensionArtifactPolicy.MAX_APK_BYTES ||
+-                        received > ExtensionArtifactPolicy.MAX_APK_BYTES
+-                    ) {
+-                        DownloadManager.STATUS_FAILED
++            val downloadStatus = withIOContext {
++                downloadManager.query(query).use { cursor ->
++                    if (cursor.moveToFirst()) {
++                        val total = cursor.getLong(
++                            cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES),
++                        )
++                        val received = cursor.getLong(
++                            cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR),
++                        )
++                        if (total > ExtensionArtifactPolicy.MAX_APK_BYTES ||
++                            received > ExtensionArtifactPolicy.MAX_APK_BYTES
++                        ) {
++                            DownloadManager.STATUS_FAILED
++                        } else {
++                            cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
++                        }
+                     } else {
+-                        cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
++                        DownloadManager.STATUS_FAILED
+                     }
+-                } else {
+-                    DownloadManager.STATUS_FAILED
+                 }
+             }
+ 
+@@ -211,10 +222,12 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+      */
+     fun cancelInstall(pkgName: String) {
+         val downloadId = activeDownloads.remove(pkgName) ?: return
+-        downloadManager.remove(downloadId)
+         downloadsStateFlows.remove(downloadId)?.value = InstallStep.Idle
+-        stagedApks.remove(downloadId)?.delete()
+         InstallerAnime.cancelInstallQueue(context, downloadId)
++        stagedApks.remove(downloadId)?.delete()
++        runCatching { downloadManager.remove(downloadId) }.onFailure {
++            logcat(LogPriority.WARN, it) { "Extension download cleanup failed" }
++        }
+     }
+ 
+     /**
+@@ -244,19 +257,8 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+         downloadsStateFlows[downloadId]?.let { it.value = step }
+     }
+ 
+-    /**
+-     * Deletes the download for the given package name.
+-     *
+-     * @param pkgName The package name of the download to delete.
+-     */
+-    private fun deleteDownload(pkgName: String) {
+-        val downloadId = activeDownloads.remove(pkgName)
+-        if (downloadId != null) {
+-            downloadManager.remove(downloadId)
+-            downloadsStateFlows.remove(downloadId)
+-            stagedApks.remove(downloadId)?.delete()
+-        }
+-    }
++    fun isInstallActive(downloadId: Long): Boolean =
++        downloadId in downloadsStateFlows && activeDownloads.containsValue(downloadId)
+ 
+     /**
+      * Consume only our successful DownloadManager job. Stage its bytes in private
+@@ -282,6 +284,7 @@ internal class AnimeExtensionInstaller(private val context: Context) {
+                         val buffer = ByteArray(64 * 1024)
+                         var total = 0L
+                         while (true) {
++                            currentCoroutineContext().ensureActive()
+                             val count = source.read(buffer)
+                             if (count < 0) break
+                             total += count
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt
+index 9d3d4cc..efa0426 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/MangaExtensionManager.kt
+@@ -288,6 +288,8 @@ class MangaExtensionManager(
+      *
+      * @param downloadId The id of the download.
+      */
++    internal fun isInstallActive(downloadId: Long): Boolean = installer.isInstallActive(downloadId)
++
+     fun setInstalling(downloadId: Long) {
+         installer.updateInstallStep(downloadId, InstallStep.Installing)
+     }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/installer/InstallerManga.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/installer/InstallerManga.kt
+index 2c0c932..4c6d9d6 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/installer/InstallerManga.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/installer/InstallerManga.kt
+@@ -8,11 +8,10 @@ import android.content.IntentFilter
+ import android.net.Uri
+ import androidx.annotation.CallSuper
+ import androidx.localbroadcastmanager.content.LocalBroadcastManager
++import eu.kanade.tachiyomi.extension.ExtensionInstallQueue
+ import eu.kanade.tachiyomi.extension.InstallStep
+ import eu.kanade.tachiyomi.extension.manga.MangaExtensionManager
+ import uy.kohesive.injekt.injectLazy
+-import java.util.Collections
+-import java.util.concurrent.atomic.AtomicReference
+ 
+ /**
+  * Base implementation class for extension installer. To be used inside a foreground [Service].
+@@ -21,8 +20,7 @@ abstract class InstallerManga(private val service: Service) {
+ 
+     private val extensionManager: MangaExtensionManager by injectLazy()
+ 
+-    private var waitingInstall = AtomicReference<Entry>(null)
+-    private val queue = Collections.synchronizedList(mutableListOf<Entry>())
++    private val queue = ExtensionInstallQueue<Entry> { it.downloadId }
+ 
+     private val cancelReceiver = object : BroadcastReceiver() {
+         override fun onReceive(context: Context, intent: Intent) {
+@@ -45,7 +43,7 @@ abstract class InstallerManga(private val service: Service) {
+      * @param uri Uri of APK to install
+      */
+     fun addToQueue(downloadId: Long, uri: Uri) {
+-        queue.add(Entry(downloadId, uri))
++        if (extensionManager.isInstallActive(downloadId)) queue.enqueue(Entry(downloadId, uri))
+         checkQueue()
+     }
+ 
+@@ -73,13 +71,13 @@ abstract class InstallerManga(private val service: Service) {
+ 
+     /**
+      * Tells the queue to continue processing the next entry and updates the install step
+-     * of the completed entry ([waitingInstall]) to [MangaExtensionManager].
++     * of the completed entry ([ExtensionInstallQueue.active]) to [MangaExtensionManager].
+      *
+      * @param resultStep new install step for the processed entry.
+-     * @see waitingInstall
++     * @see ExtensionInstallQueue.active
+      */
+     fun continueQueue(resultStep: InstallStep) {
+-        val completedEntry = waitingInstall.getAndSet(null)
++        val completedEntry = queue.completeActive()
+         if (completedEntry != null) {
+             extensionManager.updateInstallStep(completedEntry.downloadId, resultStep)
+             checkQueue()
+@@ -93,18 +91,16 @@ abstract class InstallerManga(private val service: Service) {
+      * @see ready
+      */
+     fun checkQueue() {
+-        if (!ready) {
+-            return
+-        }
+-        if (queue.isEmpty()) {
+-            service.stopSelf()
+-            return
+-        }
+-        val nextEntry = queue.first()
+-        if (waitingInstall.compareAndSet(null, nextEntry)) {
+-            queue.removeAt(0)
+-            processEntry(nextEntry)
++        if (!ready || queue.active != null) return
++        while (!queue.isIdle) {
++            val entry = queue.startNext() ?: break
++            if (isActiveDownload(entry)) {
++                processEntry(entry)
++                return
++            }
++            queue.completeActive()
+         }
++        if (queue.isIdle) service.stopSelf()
+     }
+ 
+     /**
+@@ -113,12 +109,12 @@ abstract class InstallerManga(private val service: Service) {
+     @CallSuper
+     open fun onDestroy() {
+         LocalBroadcastManager.getInstance(service).unregisterReceiver(cancelReceiver)
+-        queue.forEach { extensionManager.updateInstallStep(it.downloadId, InstallStep.Error) }
+-        queue.clear()
+-        waitingInstall.set(null)
++        queue.drain().forEach { extensionManager.updateInstallStep(it.downloadId, InstallStep.Error) }
+     }
+ 
+-    protected fun getActiveEntry(): Entry? = waitingInstall.get()
++    protected fun getActiveEntry(): Entry? = queue.active
++
++    protected fun isActiveDownload(entry: Entry): Boolean = extensionManager.isInstallActive(entry.downloadId)
+ 
+     /**
+      * Cancels queue for the provided download ID if exists.
+@@ -126,18 +122,11 @@ abstract class InstallerManga(private val service: Service) {
+      * @param downloadId Download ID as known by [MangaExtensionManager]
+      */
+     private fun cancelQueue(downloadId: Long) {
+-        val waitingInstall = this.waitingInstall.get()
+-        val toCancel = queue.find { it.downloadId == downloadId }
+-            ?: waitingInstall?.takeIf { it.downloadId == downloadId }
+-            ?: return
+-        if (cancelEntry(toCancel)) {
+-            queue.remove(toCancel)
+-            if (waitingInstall == toCancel) {
+-                // Currently processing removed entry, continue queue
+-                this.waitingInstall.set(null)
+-                checkQueue()
+-            }
++        val entry = queue.find(downloadId) ?: return
++        if (cancelEntry(entry)) {
++            if (queue.active == entry) queue.completeActive() else queue.removePending(entry)
+             extensionManager.updateInstallStep(downloadId, InstallStep.Idle)
++            checkQueue()
+         }
+     }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/installer/PackageInstallerInstallerManga.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/installer/PackageInstallerInstallerManga.kt
+index 9763289..38c5534 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/installer/PackageInstallerInstallerManga.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/installer/PackageInstallerInstallerManga.kt
+@@ -12,11 +12,21 @@ import android.content.pm.PackageInstaller
+ import android.content.pm.PackageManager
+ import android.os.Build
+ import androidx.core.content.ContextCompat
++import eu.kanade.tachiyomi.extension.ExtensionArtifactPolicy
+ import eu.kanade.tachiyomi.extension.ExtensionInstallSecurityPolicy
++import eu.kanade.tachiyomi.extension.ExtensionSessionCopy
+ import eu.kanade.tachiyomi.extension.InstallStep
+-import eu.kanade.tachiyomi.util.lang.use
+ import eu.kanade.tachiyomi.util.system.getParcelableExtraCompat
+ import eu.kanade.tachiyomi.util.system.getUriSize
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.ensureActive
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
+ import logcat.LogPriority
+ import tachiyomi.core.common.util.system.logcat
+ 
+@@ -36,6 +46,12 @@ class PackageInstallerInstallerManga(private val service: Service) : InstallerMa
+ 
+             when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
++                    val entry = getActiveEntry()
++                    if (entry == null || !isActiveDownload(entry)) {
++                        abortActiveSession()
++                        continueQueue(InstallStep.Idle)
++                        return
++                    }
+                     val userAction = intent.getParcelableExtraCompat<Intent>(Intent.EXTRA_INTENT)
+                     userAction?.apply {
+                         // A confirmation callback never needs to delegate our URI grants.
+@@ -78,6 +94,8 @@ class PackageInstallerInstallerManga(private val service: Service) : InstallerMa
+     }
+ 
+     private var activeSession: Pair<Entry, Int>? = null
++    private val installScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
++    private var prepareJob: Job? = null
+ 
+     private fun finishSession(step: InstallStep) {
+         activeSession = null
+@@ -95,56 +113,82 @@ class PackageInstallerInstallerManga(private val service: Service) : InstallerMa
+ 
+     override fun processEntry(entry: Entry) {
+         super.processEntry(entry)
+-        activeSession = null
+-        try {
+-            val installParams = PackageInstaller.SessionParams(
+-                PackageInstaller.SessionParams.MODE_FULL_INSTALL,
+-            )
+-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+-                installParams.setRequireUserAction(
+-                    PackageInstaller.SessionParams.USER_ACTION_REQUIRED,
++        prepareJob = installScope.launch {
++            try {
++                val fileSize = withContext(Dispatchers.IO) {
++                    val size = checkNotNull(service.getUriSize(entry.uri))
++                    check(ExtensionArtifactPolicy.validSize(size))
++                    size
++                }
++                ensureActive()
++                if (!isActiveDownload(entry)) {
++                    continueQueue(InstallStep.Idle)
++                    return@launch
++                }
++                val installParams = PackageInstaller.SessionParams(
++                    PackageInstaller.SessionParams.MODE_FULL_INSTALL,
+                 )
+-            }
+-            val fileSize = service.getUriSize(entry.uri) ?: throw IllegalStateException()
+-            installParams.setSize(fileSize)
+-            activeSession = entry to packageInstaller.createSession(installParams)
+-
+-            val inputStream = service.contentResolver.openInputStream(entry.uri) ?: throw IllegalStateException()
+-            val session = packageInstaller.openSession(activeSession!!.second)
+-            val outputStream = session.openWrite(entry.downloadId.toString(), 0, fileSize)
+-            session.use {
+-                arrayOf(inputStream, outputStream).use {
+-                    inputStream.copyTo(outputStream)
+-                    session.fsync(outputStream)
++                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
++                    installParams.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
++                }
++                installParams.setSize(fileSize)
++                val sessionId = packageInstaller.createSession(installParams)
++                activeSession = entry to sessionId
++
++                withContext(Dispatchers.IO) {
++                    packageInstaller.openSession(sessionId).use { session ->
++                        val input = checkNotNull(service.contentResolver.openInputStream(entry.uri))
++                        input.use { source ->
++                            session.openWrite(entry.downloadId.toString(), 0, fileSize).use { output ->
++                                ExtensionSessionCopy.copy(source, output, fileSize)
++                                session.fsync(output)
++                            }
++                        }
++                    }
+                 }
+ 
+-                val intentSender = PendingIntent.getBroadcast(
+-                    service,
+-                    activeSession!!.second,
+-                    Intent(INSTALL_ACTION).setPackage(service.packageName),
+-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0,
+-                ).intentSender
+-                session.commit(intentSender)
++                // Commit only on the serialized service thread, after the verified bytes have been copied.
++                ensureActive()
++                if (activeSession != (entry to sessionId)) return@launch
++                if (!isActiveDownload(entry)) {
++                    abortActiveSession()
++                    continueQueue(InstallStep.Idle)
++                    return@launch
++                }
++                packageInstaller.openSession(sessionId).use { session ->
++                    val intentSender = PendingIntent.getBroadcast(
++                        service,
++                        sessionId,
++                        Intent(INSTALL_ACTION).setPackage(service.packageName),
++                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0,
++                    ).intentSender
++                    session.commit(intentSender)
++                }
++            } catch (e: CancellationException) {
++                throw e
++            } catch (e: Exception) {
++                ensureActive()
++                if (getActiveEntry() == entry) {
++                    logcat(LogPriority.ERROR, e) { "Failed to prepare extension install ${entry.downloadId}" }
++                    abortActiveSession()
++                    continueQueue(InstallStep.Error)
++                }
+             }
+-        } catch (e: Exception) {
+-            logcat(LogPriority.ERROR, e) { "Failed to install extension ${entry.downloadId} ${entry.uri}" }
+-            abortActiveSession()
+-            continueQueue(InstallStep.Error)
+         }
+     }
+ 
+     override fun cancelEntry(entry: Entry): Boolean {
+-        activeSession?.let { (activeEntry, _) ->
+-            if (activeEntry == entry) {
+-                abortActiveSession()
+-                continueQueue(InstallStep.Idle)
+-                return false
+-            }
++        if (getActiveEntry() == entry) {
++            prepareJob?.cancel()
++            abortActiveSession()
++            continueQueue(InstallStep.Idle)
++            return false
+         }
+         return true
+     }
+ 
+     override fun onDestroy() {
++        installScope.cancel()
+         abortActiveSession()
+         service.unregisterReceiver(packageActionReceiver)
+         super.onDestroy()
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
+index 3e11274..00fd0b3 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/extension/manga/util/MangaExtensionInstaller.kt
+@@ -24,14 +24,17 @@ import eu.kanade.tachiyomi.util.storage.getUriCompat
+ import eu.kanade.tachiyomi.util.system.isPackageInstalled
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.NonCancellable
++import kotlinx.coroutines.currentCoroutineContext
+ import kotlinx.coroutines.delay
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.catch
+ import kotlinx.coroutines.flow.distinctUntilChanged
++import kotlinx.coroutines.flow.emitAll
+ import kotlinx.coroutines.flow.flow
+ import kotlinx.coroutines.flow.mapNotNull
+ import kotlinx.coroutines.flow.merge
+-import kotlinx.coroutines.flow.onCompletion
+ import kotlinx.coroutines.flow.transformWhile
+ import kotlinx.coroutines.withContext
+ import logcat.LogPriority
+@@ -76,62 +79,66 @@ internal class MangaExtensionInstaller(private val context: Context) {
+      * @param url The url of the apk.
+      * @param extension The extension to install.
+      */
+-    fun downloadAndInstall(url: String, extension: MangaExtension.Available): Flow<InstallStep> {
++    fun downloadAndInstall(url: String, extension: MangaExtension.Available): Flow<InstallStep> = flow {
+         val pkgName = extension.pkgName
++        var ownedId: Long? = null
++        try {
++            // Service/activity callbacks and download ownership maps are all confined to Main.
++            val state = withUIContext {
++                if (pkgName in activeDownloads) return@withUIContext null
++                val downloadUri = url.toUri()
++                if (downloadUri.scheme != "https" || downloadUri.host.isNullOrBlank()) return@withUIContext null
++                val request = DownloadManager.Request(downloadUri)
++                    .setTitle(extension.name)
++                    .setMimeType(APK_MIME)
++                    .setDestinationInExternalFilesDir(
++                        context,
++                        Environment.DIRECTORY_DOWNLOADS,
++                        "extension-${UUID.randomUUID()}.apk",
++                    )
++                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
++                val id = downloadManager.enqueue(request)
++                ownedId = id
++                activeDownloads[pkgName] = id
++                MutableStateFlow(InstallStep.Pending).also { downloadsStateFlows[id] = it }
++            }
++            val id = ownedId
++            if (id == null || state == null) {
++                emit(InstallStep.Error)
++                return@flow
++            }
+ 
+-        val oldDownload = activeDownloads[pkgName]
+-        if (oldDownload != null) {
+-            deleteDownload(pkgName)
+-        }
+-
+-        val downloadUri = url.toUri()
+-        if (downloadUri.scheme != "https" || downloadUri.host.isNullOrBlank()) {
+-            return flow { emit(InstallStep.Error) }
+-        }
+-        val request = DownloadManager.Request(downloadUri)
+-            .setTitle(extension.name)
+-            .setMimeType(APK_MIME)
+-            .setDestinationInExternalFilesDir(
+-                context,
+-                Environment.DIRECTORY_DOWNLOADS,
+-                "extension-${UUID.randomUUID()}.apk",
+-            )
+-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+-
+-        val id = downloadManager.enqueue(request)
+-        activeDownloads[pkgName] = id
+-
+-        val downloadStateFlow = MutableStateFlow(InstallStep.Pending)
+-        downloadsStateFlows[id] = downloadStateFlow
+-
+-        // Poll download status
+-        val pollStatusFlow = downloadStatusFlow(id).mapNotNull { downloadStatus ->
+-            // Map to our model
+-            when (downloadStatus) {
+-                DownloadManager.STATUS_PENDING -> InstallStep.Pending
+-                DownloadManager.STATUS_RUNNING -> InstallStep.Downloading
+-                DownloadManager.STATUS_FAILED -> InstallStep.Error
+-                DownloadManager.STATUS_SUCCESSFUL -> {
+-                    withUIContext { completeDownload(id, extension) }
+-                    null
++            val pollStatusFlow = downloadStatusFlow(id).mapNotNull { downloadStatus ->
++                when (downloadStatus) {
++                    DownloadManager.STATUS_PENDING -> InstallStep.Pending
++                    DownloadManager.STATUS_RUNNING -> InstallStep.Downloading
++                    DownloadManager.STATUS_FAILED -> InstallStep.Error
++                    DownloadManager.STATUS_SUCCESSFUL -> {
++                        withUIContext { completeDownload(id, extension) }
++                        null
++                    }
++                    else -> null
+                 }
+-                else -> null
+             }
+-        }
+-
+-        return merge(downloadStateFlow, pollStatusFlow).transformWhile {
+-            emit(it)
+-            // Stop when the application is installed or errors
+-            !it.isCompleted()
+-        }.onCompletion {
+-            // Always notify on main thread
++            emitAll(
++                merge(state, pollStatusFlow).transformWhile {
++                    emit(it)
++                    !it.isCompleted()
++                },
++            )
++        } finally {
++            // Also handles cancellation between enqueue and flow collection.
+             withContext(NonCancellable) {
+                 withUIContext {
+-                    // An older flow must never delete a newer download for the same package.
+-                    if (activeDownloads[pkgName] == id) deleteDownload(pkgName)
++                    // Never cancel a newer download for the same package.
++                    if (ownedId != null && activeDownloads[pkgName] == ownedId) cancelInstall(pkgName)
+                 }
+             }
+         }
++    }.catch { error ->
++        if (error is CancellationException) throw error
++        logcat(LogPriority.ERROR, error) { "Extension download or installation failed" }
++        emit(InstallStep.Error)
+     }
+ 
+     /**
+@@ -145,21 +152,25 @@ internal class MangaExtensionInstaller(private val context: Context) {
+ 
+         while (true) {
+             // Get the current download status
+-            val downloadStatus = downloadManager.query(query).use { cursor ->
+-                if (cursor.moveToFirst()) {
+-                    val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+-                    val received = cursor.getLong(
+-                        cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR),
+-                    )
+-                    if (total > ExtensionArtifactPolicy.MAX_APK_BYTES ||
+-                        received > ExtensionArtifactPolicy.MAX_APK_BYTES
+-                    ) {
+-                        DownloadManager.STATUS_FAILED
++            val downloadStatus = withIOContext {
++                downloadManager.query(query).use { cursor ->
++                    if (cursor.moveToFirst()) {
++                        val total = cursor.getLong(
++                            cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES),
++                        )
++                        val received = cursor.getLong(
++                            cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR),
++                        )
++                        if (total > ExtensionArtifactPolicy.MAX_APK_BYTES ||
++                            received > ExtensionArtifactPolicy.MAX_APK_BYTES
++                        ) {
++                            DownloadManager.STATUS_FAILED
++                        } else {
++                            cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
++                        }
+                     } else {
+-                        cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
++                        DownloadManager.STATUS_FAILED
+                     }
+-                } else {
+-                    DownloadManager.STATUS_FAILED
+                 }
+             }
+ 
+@@ -211,10 +222,12 @@ internal class MangaExtensionInstaller(private val context: Context) {
+      */
+     fun cancelInstall(pkgName: String) {
+         val downloadId = activeDownloads.remove(pkgName) ?: return
+-        downloadManager.remove(downloadId)
+         downloadsStateFlows.remove(downloadId)?.value = InstallStep.Idle
+-        stagedApks.remove(downloadId)?.delete()
+         InstallerManga.cancelInstallQueue(context, downloadId)
++        stagedApks.remove(downloadId)?.delete()
++        runCatching { downloadManager.remove(downloadId) }.onFailure {
++            logcat(LogPriority.WARN, it) { "Extension download cleanup failed" }
++        }
+     }
+ 
+     /**
+@@ -244,19 +257,8 @@ internal class MangaExtensionInstaller(private val context: Context) {
+         downloadsStateFlows[downloadId]?.let { it.value = step }
+     }
+ 
+-    /**
+-     * Deletes the download for the given package name.
+-     *
+-     * @param pkgName The package name of the download to delete.
+-     */
+-    private fun deleteDownload(pkgName: String) {
+-        val downloadId = activeDownloads.remove(pkgName)
+-        if (downloadId != null) {
+-            downloadManager.remove(downloadId)
+-            downloadsStateFlows.remove(downloadId)
+-            stagedApks.remove(downloadId)?.delete()
+-        }
+-    }
++    fun isInstallActive(downloadId: Long): Boolean =
++        downloadId in downloadsStateFlows && activeDownloads.containsValue(downloadId)
+ 
+     /**
+      * Consume only our successful DownloadManager job. Stage its bytes in private
+@@ -282,6 +284,7 @@ internal class MangaExtensionInstaller(private val context: Context) {
+                         val buffer = ByteArray(64 * 1024)
+                         var total = 0L
+                         while (true) {
++                            currentCoroutineContext().ensureActive()
+                             val count = source.read(buffer)
+                             if (count < 0) break
+                             total += count
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/extension/AnimeExtensionsScreenModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/extension/AnimeExtensionsScreenModel.kt
+index 370475b..72edaf5 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/extension/AnimeExtensionsScreenModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/anime/extension/AnimeExtensionsScreenModel.kt
+@@ -10,13 +10,15 @@ import eu.kanade.domain.extension.anime.interactor.GetAnimeExtensionsByType
+ import eu.kanade.domain.source.service.SourcePreferences
+ import eu.kanade.presentation.components.SEARCH_DEBOUNCE_MILLIS
+ import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
++import eu.kanade.tachiyomi.extension.ExtensionInstallUiState
+ import eu.kanade.tachiyomi.extension.InstallStep
+ import eu.kanade.tachiyomi.extension.anime.AnimeExtensionManager
+ import eu.kanade.tachiyomi.extension.anime.model.AnimeExtension
+ import eu.kanade.tachiyomi.util.system.LocaleHelper
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.currentCoroutineContext
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.Flow
+-import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.collect
+ import kotlinx.coroutines.flow.collectLatest
+ import kotlinx.coroutines.flow.combine
+@@ -24,11 +26,13 @@ import kotlinx.coroutines.flow.debounce
+ import kotlinx.coroutines.flow.distinctUntilChanged
+ import kotlinx.coroutines.flow.launchIn
+ import kotlinx.coroutines.flow.map
+-import kotlinx.coroutines.flow.onCompletion
+ import kotlinx.coroutines.flow.onEach
+ import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.job
+ import kotlinx.coroutines.launch
++import logcat.LogPriority
+ import tachiyomi.core.common.util.lang.launchIO
++import tachiyomi.core.common.util.system.logcat
+ import tachiyomi.i18n.MR
+ import uy.kohesive.injekt.Injekt
+ import uy.kohesive.injekt.api.get
+@@ -41,13 +45,13 @@ class AnimeExtensionsScreenModel(
+     private val getExtensions: GetAnimeExtensionsByType = Injekt.get(),
+ ) : StateScreenModel<AnimeExtensionsScreenModel.State>(State()) {
+ 
+-    private val currentDownloads = MutableStateFlow<Map<String, InstallStep>>(hashMapOf())
++    private val currentDownloads = ExtensionInstallUiState()
+ 
+     init {
+         val context = Injekt.get<Application>()
+         val extensionMapper: (Map<String, InstallStep>) -> ((AnimeExtension) -> AnimeExtensionUiModel.Item) = { map ->
+             {
+-                AnimeExtensionUiModel.Item(it, map[it.pkgName] ?: InstallStep.Idle)
++                AnimeExtensionUiModel.Item(it, map[installKey(it)] ?: InstallStep.Idle)
+             }
+         }
+         val queryFilter: (String) -> ((AnimeExtension) -> Boolean) = { query ->
+@@ -92,7 +96,7 @@ class AnimeExtensionsScreenModel(
+         screenModelScope.launchIO {
+             combine(
+                 state.map { it.searchQuery }.distinctUntilChanged().debounce(SEARCH_DEBOUNCE_MILLIS),
+-                currentDownloads,
++                currentDownloads.steps,
+                 getExtensions.subscribe(),
+             ) { query, downloads, (_updates, _installed, _available, _untrusted) ->
+                 val searchQuery = query ?: ""
+@@ -170,34 +174,46 @@ class AnimeExtensionsScreenModel(
+ 
+     fun installExtension(extension: AnimeExtension.Available) {
+         screenModelScope.launchIO {
+-            extensionManager.installExtension(extension).collectToInstallUpdate(extension)
++            collectToInstallUpdate(extension) { extensionManager.installExtension(extension) }
+         }
+     }
+ 
+     fun updateExtension(extension: AnimeExtension.Installed) {
+         screenModelScope.launchIO {
+-            extensionManager.updateExtension(extension).collectToInstallUpdate(extension)
++            collectToInstallUpdate(extension) { extensionManager.updateExtension(extension) }
+         }
+     }
+ 
+     fun cancelInstallUpdateExtension(extension: AnimeExtension) {
++        currentDownloads.cancel(installKey(extension))
+         extensionManager.cancelInstallUpdateExtension(extension)
+     }
+ 
+-    private fun addDownloadState(extension: AnimeExtension, installStep: InstallStep) {
+-        currentDownloads.update { it + Pair(extension.pkgName, installStep) }
++    private fun installKey(extension: AnimeExtension): String {
++        val sourceId = (extension as? AnimeExtension.Available)?.sources?.singleOrNull()?.id
++        return ExtensionInstallUiState.rowKey(extension.pkgName, sourceId)
+     }
+ 
+-    private fun removeDownloadState(extension: AnimeExtension) {
+-        currentDownloads.update { it - extension.pkgName }
++    private suspend fun collectToInstallUpdate(extension: AnimeExtension, start: () -> Flow<InstallStep>) {
++        val key = installKey(extension)
++        if (!currentDownloads.begin(key, currentCoroutineContext().job)) return
++        var receivedStep = false
++        try {
++            start().collect { step ->
++                receivedStep = true
++                currentDownloads.update(key, step)
++            }
++            if (!receivedStep) currentDownloads.update(key, InstallStep.Error)
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Exception) {
++            logcat(LogPriority.ERROR, e) { "Extension installation failed" }
++            currentDownloads.update(key, InstallStep.Error)
++        } finally {
++            currentDownloads.finish(key)
++        }
+     }
+ 
+-    private suspend fun Flow<InstallStep>.collectToInstallUpdate(extension: AnimeExtension) =
+-        this
+-            .onEach { installStep -> addDownloadState(extension, installStep) }
+-            .onCompletion { removeDownloadState(extension) }
+-            .collect()
+-
+     fun uninstallExtension(extension: AnimeExtension) {
+         extensionManager.uninstallExtension(extension)
+     }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/extension/MangaExtensionsScreenModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/extension/MangaExtensionsScreenModel.kt
+index ad0eda9..38bb1e5 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/extension/MangaExtensionsScreenModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/browse/manga/extension/MangaExtensionsScreenModel.kt
+@@ -9,14 +9,16 @@ import eu.kanade.domain.base.BasePreferences
+ import eu.kanade.domain.extension.manga.interactor.GetMangaExtensionsByType
+ import eu.kanade.domain.source.service.SourcePreferences
+ import eu.kanade.presentation.components.SEARCH_DEBOUNCE_MILLIS
++import eu.kanade.tachiyomi.extension.ExtensionInstallUiState
+ import eu.kanade.tachiyomi.extension.InstallStep
+ import eu.kanade.tachiyomi.extension.manga.MangaExtensionManager
+ import eu.kanade.tachiyomi.extension.manga.model.MangaExtension
+ import eu.kanade.tachiyomi.source.online.HttpSource
+ import eu.kanade.tachiyomi.util.system.LocaleHelper
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.currentCoroutineContext
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.Flow
+-import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.collect
+ import kotlinx.coroutines.flow.collectLatest
+ import kotlinx.coroutines.flow.combine
+@@ -24,11 +26,13 @@ import kotlinx.coroutines.flow.debounce
+ import kotlinx.coroutines.flow.distinctUntilChanged
+ import kotlinx.coroutines.flow.launchIn
+ import kotlinx.coroutines.flow.map
+-import kotlinx.coroutines.flow.onCompletion
+ import kotlinx.coroutines.flow.onEach
+ import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.job
+ import kotlinx.coroutines.launch
++import logcat.LogPriority
+ import tachiyomi.core.common.util.lang.launchIO
++import tachiyomi.core.common.util.system.logcat
+ import tachiyomi.i18n.MR
+ import uy.kohesive.injekt.Injekt
+ import uy.kohesive.injekt.api.get
+@@ -41,13 +45,13 @@ class MangaExtensionsScreenModel(
+     private val getExtensions: GetMangaExtensionsByType = Injekt.get(),
+ ) : StateScreenModel<MangaExtensionsScreenModel.State>(State()) {
+ 
+-    private val currentDownloads = MutableStateFlow<Map<String, InstallStep>>(hashMapOf())
++    private val currentDownloads = ExtensionInstallUiState()
+ 
+     init {
+         val context = Injekt.get<Application>()
+         val extensionMapper: (Map<String, InstallStep>) -> ((MangaExtension) -> MangaExtensionUiModel.Item) = { map ->
+             {
+-                MangaExtensionUiModel.Item(it, map[it.pkgName] ?: InstallStep.Idle)
++                MangaExtensionUiModel.Item(it, map[installKey(it)] ?: InstallStep.Idle)
+             }
+         }
+         val queryFilter: (String) -> ((MangaExtension) -> Boolean) = { query ->
+@@ -92,7 +96,7 @@ class MangaExtensionsScreenModel(
+         screenModelScope.launchIO {
+             combine(
+                 state.map { it.searchQuery }.distinctUntilChanged().debounce(SEARCH_DEBOUNCE_MILLIS),
+-                currentDownloads,
++                currentDownloads.steps,
+                 getExtensions.subscribe(),
+             ) { query, downloads, (_updates, _installed, _available, _untrusted) ->
+                 val searchQuery = query ?: ""
+@@ -171,34 +175,46 @@ class MangaExtensionsScreenModel(
+ 
+     fun installExtension(extension: MangaExtension.Available) {
+         screenModelScope.launchIO {
+-            extensionManager.installExtension(extension).collectToInstallUpdate(extension)
++            collectToInstallUpdate(extension) { extensionManager.installExtension(extension) }
+         }
+     }
+ 
+     fun updateExtension(extension: MangaExtension.Installed) {
+         screenModelScope.launchIO {
+-            extensionManager.updateExtension(extension).collectToInstallUpdate(extension)
++            collectToInstallUpdate(extension) { extensionManager.updateExtension(extension) }
+         }
+     }
+ 
+     fun cancelInstallUpdateExtension(extension: MangaExtension) {
++        currentDownloads.cancel(installKey(extension))
+         extensionManager.cancelInstallUpdateExtension(extension)
+     }
+ 
+-    private fun addDownloadState(extension: MangaExtension, installStep: InstallStep) {
+-        currentDownloads.update { it + Pair(extension.pkgName, installStep) }
++    private fun installKey(extension: MangaExtension): String {
++        val sourceId = (extension as? MangaExtension.Available)?.sources?.singleOrNull()?.id
++        return ExtensionInstallUiState.rowKey(extension.pkgName, sourceId)
+     }
+ 
+-    private fun removeDownloadState(extension: MangaExtension) {
+-        currentDownloads.update { it - extension.pkgName }
++    private suspend fun collectToInstallUpdate(extension: MangaExtension, start: () -> Flow<InstallStep>) {
++        val key = installKey(extension)
++        if (!currentDownloads.begin(key, currentCoroutineContext().job)) return
++        var receivedStep = false
++        try {
++            start().collect { step ->
++                receivedStep = true
++                currentDownloads.update(key, step)
++            }
++            if (!receivedStep) currentDownloads.update(key, InstallStep.Error)
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Exception) {
++            logcat(LogPriority.ERROR, e) { "Extension installation failed" }
++            currentDownloads.update(key, InstallStep.Error)
++        } finally {
++            currentDownloads.finish(key)
++        }
+     }
+ 
+-    private suspend fun Flow<InstallStep>.collectToInstallUpdate(extension: MangaExtension) =
+-        this
+-            .onEach { installStep -> addDownloadState(extension, installStep) }
+-            .onCompletion { removeDownloadState(extension) }
+-            .collect()
+-
+     fun uninstallExtension(extension: MangaExtension) {
+         extensionManager.uninstallExtension(extension)
+     }
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionInstallQueueTest.kt b/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionInstallQueueTest.kt
+new file mode 100644
+index 0000000..5b12da0
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionInstallQueueTest.kt
+@@ -0,0 +1,51 @@
++package eu.kanade.tachiyomi.extension
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class ExtensionInstallQueueTest {
++    @Test
++    fun activeOnlyQueueDoesNotStopService() {
++        val queue = ExtensionInstallQueue<Long> { it }
++        assertTrue(queue.enqueue(1))
++        assertEquals(1L, queue.startNext())
++        assertFalse(queue.isIdle)
++        assertNull(queue.startNext())
++        assertEquals(1L, queue.completeActive())
++        assertTrue(queue.isIdle)
++    }
++
++    @Test
++    fun duplicateDownloadIdsAreIgnored() {
++        val queue = ExtensionInstallQueue<Pair<Long, String>> { it.first }
++        assertTrue(queue.enqueue(1L to "first"))
++        assertFalse(queue.enqueue(1L to "duplicate"))
++        queue.startNext()
++        assertFalse(queue.enqueue(1L to "second duplicate"))
++        assertEquals(1L to "first", queue.active)
++    }
++
++    @Test
++    fun cancellationDoesNotAdvanceAnUnrelatedActiveEntry() {
++        val queue = ExtensionInstallQueue<Long> { it }
++        listOf(1L, 2L, 3L).forEach { queue.enqueue(it) }
++        assertEquals(1L, queue.startNext())
++        assertTrue(queue.removePending(checkNotNull(queue.find(2))))
++        assertEquals(1L, queue.active)
++        assertEquals(1L, queue.completeActive())
++        assertEquals(3L, queue.startNext())
++    }
++
++    @Test
++    fun teardownReturnsActiveAndPendingEntriesExactlyOnce() {
++        val queue = ExtensionInstallQueue<Long> { it }
++        listOf(1L, 2L, 3L).forEach { queue.enqueue(it) }
++        queue.startNext()
++        assertEquals(listOf(1L, 2L, 3L), queue.drain())
++        assertTrue(queue.isIdle)
++        assertTrue(queue.drain().isEmpty())
++    }
++}
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionInstallUiStateTest.kt b/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionInstallUiStateTest.kt
+new file mode 100644
+index 0000000..280b8e1
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionInstallUiStateTest.kt
+@@ -0,0 +1,58 @@
++package eu.kanade.tachiyomi.extension
++
++import kotlinx.coroutines.Job
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class ExtensionInstallUiStateTest {
++    @Test
++    fun sourceAliasesSharePackageState() {
++        val state = ExtensionInstallUiState()
++        val first = ExtensionInstallUiState.rowKey("extension.example-123", 123)
++        val second = ExtensionInstallUiState.rowKey("extension.example-456", 456)
++        assertEquals("extension.example", first)
++        assertEquals(first, second)
++        assertEquals("extension.example", ExtensionInstallUiState.rowKey("extension.example", 123))
++        assertTrue(state.begin(first, Job()))
++        assertFalse(state.begin(second, Job()))
++        assertEquals(InstallStep.Pending, state.steps.value[second])
++    }
++
++    @Test
++    fun failureRemainsVisibleAndRetryReplacesIt() {
++        val state = ExtensionInstallUiState()
++        assertTrue(state.begin("extension.example", Job()))
++        state.update("extension.example", InstallStep.Error)
++        state.finish("extension.example")
++        assertEquals(InstallStep.Error, state.steps.value["extension.example"])
++        assertTrue(state.begin("extension.example", Job()))
++        assertEquals(InstallStep.Pending, state.steps.value["extension.example"])
++    }
++
++    @Test
++    fun cancellationTargetsOnlyRequestedPackageEvenBeforeDownloadRegistration() {
++        val state = ExtensionInstallUiState()
++        val first = Job()
++        val second = Job()
++        state.begin("extension.first", first)
++        state.begin("extension.second", second)
++        state.cancel("extension.first")
++        assertTrue(first.isCancelled)
++        assertFalse(second.isCancelled)
++        state.finish("extension.first")
++        assertFalse("extension.first" in state.steps.value)
++        assertEquals(InstallStep.Pending, state.steps.value["extension.second"])
++    }
++
++    @Test
++    fun successClearsStateAndLateUpdatesAreIgnored() {
++        val state = ExtensionInstallUiState()
++        state.begin("extension.example", Job())
++        state.update("extension.example", InstallStep.Installed)
++        state.finish("extension.example")
++        state.update("extension.example", InstallStep.Error)
++        assertTrue(state.steps.value.isEmpty())
++    }
++}
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionSessionCopyTest.kt b/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionSessionCopyTest.kt
+new file mode 100644
+index 0000000..c70380a
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/tachiyomi/extension/ExtensionSessionCopyTest.kt
+@@ -0,0 +1,63 @@
++package eu.kanade.tachiyomi.extension
++
++import kotlinx.coroutines.job
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.test.runTest
++import org.junit.jupiter.api.Assertions.assertArrayEquals
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++import java.io.ByteArrayInputStream
++import java.io.ByteArrayOutputStream
++
++class ExtensionSessionCopyTest {
++    @Test
++    fun writesExactBytesAcrossMultipleBuffers() = runTest {
++        val data = ByteArray(150_000) { (it % 251).toByte() }
++        val output = ByteArrayOutputStream()
++        ExtensionSessionCopy.copy(ByteArrayInputStream(data), output, data.size.toLong())
++        assertArrayEquals(data, output.toByteArray())
++    }
++
++    @Test
++    fun incompleteApkIsRejected() = runTest {
++        val failure = runCatching {
++            ExtensionSessionCopy.copy(ByteArrayInputStream(ByteArray(2)), ByteArrayOutputStream(), 3)
++        }
++        assertTrue(failure.exceptionOrNull() is IllegalStateException)
++    }
++
++    @Test
++    fun oversizedAndInvalidDeclaredSizesAreRejected() = runTest {
++        val output = ByteArrayOutputStream()
++        val tooLong = runCatching { ExtensionSessionCopy.copy(ByteArrayInputStream(ByteArray(3)), output, 2) }
++        assertTrue(tooLong.exceptionOrNull() is IllegalStateException)
++        assertEquals(0, output.size())
++        val invalid = runCatching {
++            ExtensionSessionCopy.copy(
++                ByteArrayInputStream(ByteArray(0)),
++                output,
++                ExtensionArtifactPolicy.MAX_APK_BYTES + 1,
++            )
++        }
++        assertTrue(invalid.exceptionOrNull() is IllegalArgumentException)
++    }
++
++    @Test
++    fun cancellationDuringReadPreventsFurtherWrites() = runTest {
++        val output = ByteArrayOutputStream()
++        val job = launch {
++            val owner = coroutineContext.job
++            val input = object : ByteArrayInputStream(ByteArray(100)) {
++                override fun read(b: ByteArray, off: Int, len: Int): Int {
++                    owner.cancel()
++                    return super.read(b, off, len)
++                }
++            }
++            ExtensionSessionCopy.copy(input, output, 100)
++        }
++        job.join()
++        assertTrue(job.isCancelled)
++        assertEquals(0, output.size())
++    }
++}

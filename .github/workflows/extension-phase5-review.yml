@@ -1,0 +1,108 @@
+name: Nimivue Phase 5 — Extension installer and management review (no APK)
+on:
+  push:
+    branches: [extension-phase5-review]
+    paths:
+      - '.github/workflows/extension-phase5-review.yml'
+      - 'overlay/extension-phase5*'
+      - 'checks/*extension_phase5_review*'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: extension-phase5-review
+  cancel-in-progress: true
+jobs:
+  review:
+    if: github.repository == 'deshmukhabhi77/Nimivue-Build' && github.ref == 'refs/heads/extension-phase5-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reconstruct exact build 2021 source and apply all reviewed phases
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_source.py
+          python3 checks/prepare_ota_channel_review.py
+          python3 checks/prepare_nimi_engine_review.py
+          python3 checks/nimi_engine_review_test.py source -v
+          python3 checks/prepare_startup_review.py
+          python3 checks/startup_review_test.py source -v
+          python3 checks/prepare_extension_phase5_review.py
+      - name: Run security and source-scope checks
+        run: |
+          set -euo pipefail
+          (cd source && python3 scripts/installer_security_test.py -v)
+          python3 checks/extension_phase2_test.py source
+          python3 checks/branding_test.py source -v
+          python3 checks/ota_channel_review_test.py source -v
+          python3 checks/extension_phase5_review_test.py source -v
+      - uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: public-gradle-8.13-v1-${{ runner.os }}-${{ hashFiles('source/gradle/libs.versions.toml', 'source/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Ensure SDK dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          missing=()
+          [[ -s "$ANDROID_HOME/platforms/android-36/android.jar" ]] || missing+=("platforms;android-36")
+          [[ -x "$ANDROID_HOME/build-tools/35.0.1/aapt2" ]] || missing+=("build-tools;35.0.1")
+          [[ -s "$ANDROID_HOME/ndk/27.1.12297006/source.properties" ]] || missing+=("ndk;27.1.12297006")
+          if (( ${#missing[@]} )); then "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "${missing[@]}"; fi
+      - name: Apply formatting only to reviewed paths
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ./gradlew spotlessApply -Plab-optimized -Pnimivue-continuity-rc -Pnimivue-version=1.0.20 -Pnimivue-version-code=2021 --console=plain --stacktrace
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          manifest = json.loads(pathlib.Path("../overlay/extension-phase5-manifest.json").read_text())
+          changed = {p for p in subprocess.check_output(["git", "diff", "--name-only", "-z"]).decode().split("\0") if p}
+          assert changed <= manifest.keys(), f"Unexpected formatting changes: {changed - manifest.keys()}"
+          subprocess.run(["git", "diff", "--check"], check=True)
+          pathlib.Path("../extension-phase5-format-review.patch").write_bytes(subprocess.check_output(["git", "diff", "--binary"]))
+          print("Formatter scope verified:", sorted(changed))
+          PY
+          python3 scripts/installer_security_test.py -v
+          python3 ../checks/ota_channel_review_test.py . -v
+          python3 ../checks/extension_phase5_review_test.py . -v
+      - name: Compile and execute Android JVM unit tests (no APK assembly)
+        working-directory: source
+        run: bash ./gradlew spotlessCheck :app:testReleaseUnitTest -Plab-optimized -Pnimivue-continuity-rc -Pnimivue-version=1.0.20 -Pnimivue-version-code=2021 --console=plain --stacktrace
+      - name: Confirm extension, startup, engine, OTA and player regressions ran
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          cases = [c for p in Path("source/app/build/test-results/testReleaseUnitTest").rglob("TEST-*.xml") for c in ET.parse(p).iter("testcase")]
+          assert cases and all(c.find("failure") is None and c.find("error") is None and c.find("skipped") is None for c in cases)
+          for cls, count in {"NimivueOtaChannelTest":10, "NimivueBetaUpdatePolicyTest":6, "NimivueOtaStateTest":4, "PlayerStabilityPolicyTest":12, "NimiEngineTest":8, "BoundedSourceSearchTest":4, "LaunchSplashPolicyTest":6, "StartupExtensionCheckGateTest":8, "ExtensionInstallQueueTest":4, "ExtensionInstallUiStateTest":4, "ExtensionSessionCopyTest":4}.items():
+              matching = {c.get("name") for c in cases if c.get("classname", "").endswith("." + cls)}
+              assert len(matching) == count, (cls, len(matching))
+              print(cls, count)
+          assert len(cases) == 117, f"Unexpected test count: {len(cases)}"
+          print("Total tests:", len(cases))
+          PY
+      - name: Retain only test and formatting review evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: extension-phase5-validation
+          path: |
+            source/app/build/test-results/testReleaseUnitTest/TEST-*.xml
+            extension-phase5-format-review.patch
+          if-no-files-found: warn
+          retention-days: 7
