@@ -14,7 +14,7 @@ index 9392d99..e4f4c93 100644
          buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")
          buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLastCommitTime = false)}\"")
 diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueBetaUpdatesContent.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueBetaUpdatesContent.kt
-index 754c979..f8321b2 100644
+index 754c979..d2931b2 100644
 --- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueBetaUpdatesContent.kt
 +++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/about/NimivueBetaUpdatesContent.kt
 @@ -38,6 +38,7 @@ import androidx.compose.runtime.DisposableEffect
@@ -110,7 +110,7 @@ index 754c979..f8321b2 100644
              ) {
                  verifiedDownload = candidate
              }
-@@ -197,6 +203,49 @@ internal fun NimivueBetaUpdatesContent() {
+@@ -197,6 +203,52 @@ internal fun NimivueBetaUpdatesContent() {
          },
      ) { contentPadding ->
          ScrollbarLazyColumn(contentPadding = contentPadding) {
@@ -125,7 +125,10 @@ index 754c979..f8321b2 100644
 +                        modifier = Modifier.padding(20.dp),
 +                        verticalArrangement = Arrangement.spacedBy(10.dp),
 +                    ) {
-+                        Text(stringResource(R.string.nimivue_ota_channel_title), style = MaterialTheme.typography.titleLarge)
++                        Text(
++                            stringResource(R.string.nimivue_ota_channel_title),
++                            style = MaterialTheme.typography.titleLarge,
++                        )
 +                        val channelName = stringResource(
 +                            if (selected.channel == NimivueOtaChannel.Stable) {
 +                                R.string.nimivue_ota_channel_stable
@@ -160,7 +163,7 @@ index 754c979..f8321b2 100644
              item {
                  Card(
                      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-@@ -311,14 +360,14 @@ internal fun NimivueBetaUpdatesContent() {
+@@ -311,14 +363,14 @@ internal fun NimivueBetaUpdatesContent() {
                              NimivueOtaState.Available, NimivueOtaState.DownloadFailed -> {
                                  Button(
                                      onClick = {
@@ -177,7 +180,7 @@ index 754c979..f8321b2 100644
                                      modifier = Modifier.fillMaxWidth(),
                                  ) { Text(stringResource(R.string.nimivue_beta_update_cancel)) }
                              }
-@@ -334,7 +383,7 @@ internal fun NimivueBetaUpdatesContent() {
+@@ -334,7 +386,7 @@ internal fun NimivueBetaUpdatesContent() {
                                                  installing = true
                                                  installFailed = false
                                                  try {
@@ -186,7 +189,7 @@ index 754c979..f8321b2 100644
                                                  } catch (e: CancellationException) {
                                                      throw e
                                                  } catch (_: Exception) {
-@@ -373,7 +422,7 @@ internal fun NimivueBetaUpdatesContent() {
+@@ -373,7 +425,7 @@ internal fun NimivueBetaUpdatesContent() {
                                  onClick = {
                                      uriHandler.openUri(
                                          "https://github.com/${NimivueBetaUpdatePolicy.REPOSITORY}/releases/tag/" +
@@ -196,7 +199,7 @@ index 754c979..f8321b2 100644
                                  },
                                  modifier = Modifier.fillMaxWidth(),
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt
-index a38a280..b36f1ff 100644
+index a38a280..beaebef 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateClient.kt
 @@ -50,23 +50,48 @@ internal object NimivueBetaUpdateClient {
@@ -369,7 +372,7 @@ index a38a280..b36f1ff 100644
              progress(100)
              destination
          } finally {
-@@ -186,20 +235,25 @@ internal object NimivueBetaUpdateClient {
+@@ -186,20 +235,27 @@ internal object NimivueBetaUpdateClient {
          error("Too many APK download redirects")
      }
  
@@ -391,7 +394,9 @@ index a38a280..b36f1ff 100644
 -            return
 +        withContext(Dispatchers.Main.immediate) {
 +            check(NimivueOtaSelectionStore.runIfCurrent(context, selection) {
-+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
++                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
++                    !context.packageManager.canRequestPackageInstalls()
++                ) {
 +                    context.startActivity(
 +                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
 +                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -405,7 +410,7 @@ index a38a280..b36f1ff 100644
      }
  
      private fun installIntent(context: Context, file: File): Intent {
-@@ -274,6 +328,7 @@ internal object NimivueBetaUpdateClient {
+@@ -274,6 +330,7 @@ internal object NimivueBetaUpdateClient {
              archiveVersion = PackageInfoCompat.getLongVersionCode(info),
              signerHashes = signerHashes(info),
              debuggable = application.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0,
@@ -510,7 +515,7 @@ index f7fc4df..0487e39 100644
 +    val state: String,
 +)
 diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt
-index e28b990..e53718c 100644
+index e28b990..d2b8580 100644
 --- a/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt
 +++ b/app/src/main/java/eu/kanade/tachiyomi/data/updater/NimivueBetaUpdateWork.kt
 @@ -9,6 +9,7 @@ import android.content.Context
@@ -548,7 +553,7 @@ index e28b990..e53718c 100644
          val request = PeriodicWorkRequestBuilder<NimivueBetaUpdateCheckWorker>(12, TimeUnit.HOURS)
              .setConstraints(network)
              .setInitialDelay(5, TimeUnit.SECONDS)
-@@ -56,21 +68,53 @@ internal object NimivueBetaUpdateWork {
+@@ -56,21 +68,57 @@ internal object NimivueBetaUpdateWork {
          )
      }
  
@@ -581,11 +586,8 @@ index e28b990..e53718c 100644
 +            }
 +        }
 +        return selection
-     }
- 
--    fun cancel(context: Context) {
--        WorkManager.getInstance(context).cancelUniqueWork(DOWNLOAD_WORK)
--        NotificationManagerCompat.from(context).cancel(NOTIFICATION_PROGRESS)
++    }
++
 +    fun download(context: Context, update: NimivueBetaUpdate, selection: NimivueOtaSelection) {
 +        if (!NimivueBetaUpdateClient.enabled || update.channel != selection.channel) return
 +        if (update.versionCode < selection.channel.minVersion) return
@@ -602,11 +604,18 @@ index e28b990..e53718c 100644
 +                    ),
 +                )
 +                .build()
-+            WorkManager.getInstance(context).enqueueUniqueWork(downloadWork(selection), ExistingWorkPolicy.KEEP, request)
++            WorkManager.getInstance(context).enqueueUniqueWork(
++                downloadWork(selection),
++                ExistingWorkPolicy.KEEP,
++                request,
++            )
 +            clearObsoleteNotifications(context)
 +        }
-+    }
-+
+     }
+ 
+-    fun cancel(context: Context) {
+-        WorkManager.getInstance(context).cancelUniqueWork(DOWNLOAD_WORK)
+-        NotificationManagerCompat.from(context).cancel(NOTIFICATION_PROGRESS)
 +    fun cancel(context: Context, selection: NimivueOtaSelection) {
 +        NimivueOtaSelectionStore.runIfCurrent(context, selection) {
 +            WorkManager.getInstance(context).cancelUniqueWork(downloadWork(selection))
@@ -615,7 +624,7 @@ index e28b990..e53718c 100644
      }
  
      private fun builder(context: Context) = NotificationCompat.Builder(context, Notifications.CHANNEL_APP_UPDATE)
-@@ -104,13 +148,17 @@ internal object NimivueBetaUpdateWork {
+@@ -104,13 +152,17 @@ internal object NimivueBetaUpdateWork {
          return true
      }
  
@@ -634,7 +643,7 @@ index e28b990..e53718c 100644
      private fun openUpdates(context: Context): PendingIntent {
          val intent = Intent(context, MainActivity::class.java)
              .setAction(OPEN_UPDATES)
-@@ -123,10 +171,23 @@ internal object NimivueBetaUpdateWork {
+@@ -123,10 +175,28 @@ internal object NimivueBetaUpdateWork {
          )
      }
  
@@ -649,8 +658,13 @@ index e28b990..e53718c 100644
 +        val version = update?.versionCode ?: -1
          val intent = Intent(context, NimivueBetaUpdateReceiver::class.java)
              .setAction(action)
-+            .setData(Uri.Builder().scheme("nimivue-ota").authority("action")
-+                .appendPath(selection.key).appendPath(version.toString()).appendPath(update?.sha256 ?: "cancel").build())
++            .setData(
++                Uri.Builder().scheme("nimivue-ota").authority("action")
++                    .appendPath(selection.key)
++                    .appendPath(version.toString())
++                    .appendPath(update?.sha256 ?: "cancel")
++                    .build(),
++            )
 +            .putExtra(KEY_SELECTION, selection.key)
              .putExtra(KEY_VERSION, version)
 +            .putExtra(KEY_ASSET, update?.assetName)
@@ -659,7 +673,7 @@ index e28b990..e53718c 100644
          return PendingIntent.getBroadcast(
              context,
              version,
-@@ -135,29 +196,61 @@ internal object NimivueBetaUpdateWork {
+@@ -135,29 +205,61 @@ internal object NimivueBetaUpdateWork {
          )
      }
  
@@ -741,7 +755,7 @@ index e28b990..e53718c 100644
          val notification = builder(context)
              .setContentTitle(context.getString(R.string.nimivue_beta_update_downloading))
              .setContentIntent(openUpdates(context))
-@@ -178,7 +271,7 @@ internal object NimivueBetaUpdateWork {
+@@ -178,7 +280,7 @@ internal object NimivueBetaUpdateWork {
              )
              .build()
          return ForegroundInfo(
@@ -750,7 +764,7 @@ index e28b990..e53718c 100644
              notification,
              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                  ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-@@ -188,45 +281,51 @@ internal object NimivueBetaUpdateWork {
+@@ -188,45 +290,51 @@ internal object NimivueBetaUpdateWork {
          )
      }
  
@@ -833,7 +847,7 @@ index e28b990..e53718c 100644
          }
      }
  
-@@ -239,12 +338,13 @@ class NimivueBetaUpdateReceiver : BroadcastReceiver() {
+@@ -239,12 +347,13 @@ class NimivueBetaUpdateReceiver : BroadcastReceiver() {
  class NimivueBetaUpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
      override suspend fun doWork(): Result {
          if (!NimivueBetaUpdateClient.enabled) return Result.success()
@@ -850,7 +864,7 @@ index e28b990..e53718c 100644
              }
              Result.success()
          } catch (e: CancellationException) {
-@@ -256,13 +356,19 @@ class NimivueBetaUpdateCheckWorker(context: Context, params: WorkerParameters) :
+@@ -256,13 +365,19 @@ class NimivueBetaUpdateCheckWorker(context: Context, params: WorkerParameters) :
  }
  
  class NimivueBetaUpdateDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -873,7 +887,7 @@ index e28b990..e53718c 100644
              true
          } catch (e: CancellationException) {
              throw e
-@@ -274,31 +380,44 @@ class NimivueBetaUpdateDownloadWorker(context: Context, params: WorkerParameters
+@@ -274,31 +389,44 @@ class NimivueBetaUpdateDownloadWorker(context: Context, params: WorkerParameters
      }
  
      override suspend fun doWork(): Result {
@@ -1082,10 +1096,10 @@ index df2d9fc..6966c47 100644
      <string name="nimivue_ota_ready_alert">Build %1$d is verified. Tap to review and install.</string>
 diff --git a/app/src/test/java/eu/kanade/tachiyomi/data/updater/NimivueOtaChannelTest.kt b/app/src/test/java/eu/kanade/tachiyomi/data/updater/NimivueOtaChannelTest.kt
 new file mode 100644
-index 0000000..5ea14f9
+index 0000000..851310b
 --- /dev/null
 +++ b/app/src/test/java/eu/kanade/tachiyomi/data/updater/NimivueOtaChannelTest.kt
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,132 @@
 +package eu.kanade.tachiyomi.data.updater
 +
 +import org.junit.jupiter.api.Assertions.assertEquals
@@ -1189,7 +1203,8 @@ index 0000000..5ea14f9
 +        val update = checkNotNull(policy.selectAsset(stable, 2022, abi, listOf(asset("nimivue-universal-stable.apk"))))
 +        assertEquals(stable, update.channel)
 +        assertEquals(
-+            "https://github.com/deshmukhabhi77/Nimivue/releases/download/nimivue-stable-2022/nimivue-universal-stable.apk",
++            "https://github.com/deshmukhabhi77/Nimivue/releases/download/" +
++                "nimivue-stable-2022/nimivue-universal-stable.apk",
 +            update.url,
 +        )
 +        assertEquals(digest, update.sha256)
