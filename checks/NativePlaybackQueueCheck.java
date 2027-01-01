@@ -88,5 +88,49 @@ public final class NativePlaybackQueueCheck {
         await(paused, "prioritized pause");
         third.close(() -> {});
         System.out.println("PASS hidden-screen pause replaces queued stale work");
+
+        PlaybackNativeQueue fourth = reacquire();
+        CountDownLatch busy = new CountDownLatch(1), unblock = new CountDownLatch(1);
+        CountDownLatch tailDone = new CountDownLatch(1);
+        java.util.List<String> executed = new java.util.ArrayList<>();
+        check(fourth.submit(() -> {
+            busy.countDown();
+            try { unblock.await(); } catch (InterruptedException e) { throw new AssertionError(e); }
+        }), "block simulated native operation");
+        await(busy, "native blocked during buffering");
+        for (int i = 0; i < 1000; i++) {
+            final int n = i;
+            check(fourth.submitLatest("seek", () -> executed.add("seek:" + n)), "latest seek accepted");
+        }
+        check(fourth.submit(() -> executed.add("relative")), "relative seek ordering barrier");
+        check(fourth.submitLatest("seek", () -> executed.add("wrong")), "first next absolute seek");
+        check(fourth.submitLatest("seek", () -> executed.add("seek:last")), "replace next absolute seek");
+        check(fourth.submitLatest("speed", () -> executed.add("speed:1")), "different kind barrier");
+        check(fourth.submitLatest("speed", () -> executed.add("speed:2")), "replace speed");
+        check(fourth.submitLatest("seek", () -> executed.add("seek:after-speed")), "preserve intervening speed");
+        check(fourth.submit(tailDone::countDown), "ordinary command still accepted");
+        unblock.countDown();
+        await(tailDone, "all remaining commands");
+        check(executed.equals(java.util.Arrays.asList("seek:999", "relative", "seek:last", "speed:2", "seek:after-speed")),
+                "only adjacent pending updates combined, all barriers retained: " + executed);
+        fourth.close(() -> {});
+        System.out.println("PASS 1000 seeks coalesced; command ordering and remaining capacity preserved");
+
+        PlaybackNativeQueue fifth = reacquire();
+        CountDownLatch active = new CountDownLatch(1), finishActive = new CountDownLatch(1), latestDone = new CountDownLatch(1);
+        AtomicInteger activeResult = new AtomicInteger();
+        check(fifth.submitLatest("seek", () -> {
+            active.countDown();
+            try { finishActive.await(); } catch (InterruptedException e) { throw new AssertionError(e); }
+            activeResult.incrementAndGet();
+        }), "running latest operation");
+        await(active, "latest operation entered");
+        check(fifth.submitLatest("seek", () -> { activeResult.addAndGet(10); latestDone.countDown(); }), "new pending operation");
+        finishActive.countDown();
+        await(latestDone, "pending latest operation");
+        check(activeResult.get() == 11, "in-flight task must never be replaced");
+        fifth.close(() -> {});
+        check(!fifth.submitLatest("seek", () -> {}), "closed queue rejects latest");
+        System.out.println("PASS active command finishes; closed lane rejects updates");
     }
 }

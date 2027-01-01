@@ -84,14 +84,15 @@ def prepare():
     apply_overlay(SOURCE, "player-lifecycle-2018", 4, ("app/src/",))
     apply_overlay(SOURCE, "player-lifecycle-2019", 4, ("app/src/",))
     apply_overlay(SOURCE, "player-anr-phase2", 8, ("app/src/main/java/eu/kanade/tachiyomi/ui/player/", "app/src/test/java/eu/kanade/tachiyomi/ui/player/"))
+    apply_overlay(SOURCE, "player-buffering-phase3", 5, ("app/src/main/java/eu/kanade/tachiyomi/ui/player/",))
     (SOURCE / "scripts").mkdir(exist_ok=True)
     shutil.copyfile(ROOT / "checks/installer_security_test.py", SOURCE / "scripts/installer_security_test.py")
     subprocess.run(["python3", "scripts/installer_security_test.py", "-v"], cwd=SOURCE, check=True)
     subprocess.run(["python3", str(ROOT / "checks/extension_phase2_test.py"), str(SOURCE)], check=True)
     subprocess.run(["python3", str(ROOT / "checks/branding_test.py"), str(SOURCE), "-v"], check=True)
     subprocess.run(["git", "add", "-A"], cwd=SOURCE, check=True)
-    subprocess.run(["git", "-c", "user.name=Nimivue Public Build", "-c", "user.email=build@localhost", "commit", "-qm", "Verified 2019 base and Phase 2 ANR review source"], cwd=SOURCE, check=True)
-    print("PASS: checksum-pinned 2012 application, reviewed 2013–2019 overlays and Phase 2 ANR review, static checks; no private history.")
+    subprocess.run(["git", "-c", "user.name=Nimivue Public Build", "-c", "user.email=build@localhost", "commit", "-qm", "Verified 2019 base and Phase 3 buffering review source"], cwd=SOURCE, check=True)
+    print("PASS: checksum-pinned 2012 application, reviewed 2013–2019 overlays and Phase 3 buffering review, static checks; no private history.")
 
 
 if __name__ == "__main__":

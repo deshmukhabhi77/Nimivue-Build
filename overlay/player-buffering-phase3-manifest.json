@@ -1,0 +1,22 @@
+{
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackBufferState.java": {
+    "before": null,
+    "after": "db7ca50da20e46e76cf6c03187d1548d6f169fc616e530e2a1f072d5122c36e3"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackNativeQueue.java": {
+    "before": "602b9ab4d395ef22b7ed4447dde35905dda9defaaa265ca3082d9d2795df58c2",
+    "after": "b766ca49cf0fce270e8d17f65ee627660a8ea25ed37f51849b6ff831b009f914"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt": {
+    "before": "5765762a6a0a8b4111aaf835fc24648a3e0521a2e7987457367f85b20f6e37a2",
+    "after": "19b06cea42e4ceb5ba79a9a0a00fccd94bfdd78709ce2638ff6073786bf9b7bc"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt": {
+    "before": "38b5420bd1e08bd15ef60d823fdcc0865a005952e566e4435c041f3bf6abe1c0",
+    "after": "5a743098041cc0c143c7faf74dcc177007e3aa99c6bc76e047075930b60c817b"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/PlayerControls.kt": {
+    "before": "ca20495a67627d45633a7b4411315ae522294eb8923566bdf3cd845ce394d8ba",
+    "after": "4847cad4b7aeb474430f9cefc80f3a05b6d76ca3fba3204df695daaa19cb64f1"
+  }
+}

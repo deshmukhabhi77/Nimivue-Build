@@ -1,0 +1,396 @@
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackBufferState.java b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackBufferState.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..b470613395bcbbb2f6877674687ff530ff697c46
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackBufferState.java
+@@ -0,0 +1,69 @@
++package eu.kanade.tachiyomi.ui.player;
++
++/** Pure state machine: cache starvation and seeking are independent native signals. */
++public final class PlaybackBufferState {
++    public enum Event {
++        REQUEST, SUBMIT, START, LOADED, CACHE_WAIT, CACHE_READY,
++        SEEK, SEEK_READY, RESTART, END, FAILED
++    }
++
++    private enum Stage { RESOLVING, AWAITING_START, STARTED, LOADED, ENDED }
++
++    private final Stage stage;
++    private final boolean cacheWaiting;
++    private final boolean seeking;
++
++    private PlaybackBufferState(Stage stage, boolean cacheWaiting, boolean seeking) {
++        this.stage = stage;
++        this.cacheWaiting = cacheWaiting;
++        this.seeking = seeking;
++    }
++
++    public static PlaybackBufferState initial() {
++        return new PlaybackBufferState(Stage.RESOLVING, false, false);
++    }
++
++    public boolean isLoading() {
++        return stage != Stage.ENDED && (stage != Stage.LOADED || cacheWaiting || seeking);
++    }
++
++    private boolean isActive() {
++        return stage == Stage.STARTED || stage == Stage.LOADED;
++    }
++
++    private PlaybackBufferState next(Stage nextStage, boolean cache, boolean seek) {
++        if (stage == nextStage && cacheWaiting == cache && seeking == seek) return this;
++        return new PlaybackBufferState(nextStage, cache, seek);
++    }
++
++    public PlaybackBufferState apply(Event event) {
++        switch (event) {
++            case REQUEST:
++                return initial();
++            case SUBMIT:
++                return next(Stage.AWAITING_START, false, false);
++            case START:
++                return stage == Stage.AWAITING_START
++                        ? next(Stage.STARTED, false, false) : this;
++            case LOADED:
++                return stage == Stage.STARTED ? next(Stage.LOADED, cacheWaiting, seeking) : this;
++            case CACHE_WAIT:
++                return isActive() ? next(stage, true, seeking) : this;
++            case CACHE_READY:
++                return isActive() ? next(stage, false, seeking) : this;
++            case SEEK:
++                return isActive() ? next(stage, cacheWaiting, true) : this;
++            case SEEK_READY:
++            case RESTART:
++                // A native restart can finish a seek, but not an independent cache wait.
++                return isActive() ? next(stage, cacheWaiting, false) : this;
++            case END:
++                // Old-file END arrives during a replacement's request/submit phase.
++                return isActive() ? next(Stage.ENDED, false, false) : this;
++            case FAILED:
++                return next(Stage.ENDED, false, false);
++            default:
++                throw new AssertionError(event);
++        }
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackNativeQueue.java b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackNativeQueue.java
+index 3b3f1eccc387c4942fa0fc05703a93e9523b03cb..e9fa75060fb087e2e8e19cee3d8b62e96beb9ef8 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackNativeQueue.java
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackNativeQueue.java
+@@ -45,6 +45,37 @@ public final class PlaybackNativeQueue {
+         }
+     }
+ 
++    /**
++     * Replace only the immediately preceding pending absolute update of the same kind.
++     * A different command is an ordering barrier; never remove an in-flight command.
++     */
++    public synchronized boolean submitLatest(String key, Runnable task) {
++        if (closing) return false;
++        Object[] pending = executor.getQueue().toArray();
++        if (pending.length > 0) {
++            Object tail = pending[pending.length - 1];
++            if (tail instanceof LatestTask && ((LatestTask) tail).key.equals(key)) {
++                executor.getQueue().remove(tail);
++            }
++        }
++        return submit(new LatestTask(key, task));
++    }
++
++    private static final class LatestTask implements Runnable {
++        private final String key;
++        private final Runnable task;
++
++        LatestTask(String key, Runnable task) {
++            this.key = key;
++            this.task = task;
++        }
++
++        @Override
++        public void run() {
++            task.run();
++        }
++    }
++
+     public synchronized void discardPending() {
+         if (closing) return;
+         discardQueuedTasks();
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
+index f72d2ef1542a5fa6e0cda777fb2081c8ed89bbee..629fa567394d52dbc1a19a6750ec5e67677c8663 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
+@@ -90,8 +90,10 @@ import eu.kanade.tachiyomi.util.system.toShareIntent
+ import eu.kanade.tachiyomi.util.system.toast
+ import `is`.xyz.mpv.MPVLib
+ import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.Job
++import kotlinx.coroutines.NonCancellable
+ import kotlinx.coroutines.flow.launchIn
+ import kotlinx.coroutines.flow.onEach
+ import kotlinx.coroutines.flow.update
+@@ -170,16 +172,23 @@ class PlayerActivity : BaseActivity() {
+     // All queued work is serialized with native destruction. The UI never waits for it.
+     internal fun submitNative(block: () -> Unit): Boolean {
+         if (!canLoadNativeVideo()) return false
+-        return nativeQueue?.submit {
+-            val started = System.nanoTime()
+-            try {
+-                block()
+-            } catch (e: Exception) {
+-                logcat(LogPriority.ERROR) { "Native player operation failed: ${e.javaClass.simpleName}" }
+-            } finally {
+-                logSlowNativeOperation(started)
+-            }
+-        } == true
++        return nativeQueue?.submit(loggedNativeTask(block)) == true
++    }
++
++    internal fun submitLatestNative(key: String, block: () -> Unit): Boolean {
++        if (!canLoadNativeVideo()) return false
++        return nativeQueue?.submitLatest(key, loggedNativeTask(block)) == true
++    }
++
++    private fun loggedNativeTask(block: () -> Unit): Runnable = Runnable {
++        val started = System.nanoTime()
++        try {
++            block()
++        } catch (e: Exception) {
++            logcat(LogPriority.ERROR) { "Native player operation failed: ${e.javaClass.simpleName}" }
++        } finally {
++            logSlowNativeOperation(started)
++        }
+     }
+ 
+     private fun logSlowNativeOperation(started: Long) {
+@@ -335,6 +344,7 @@ class PlayerActivity : BaseActivity() {
+         super.onNewIntent(intent)
+         if (!canLoadNativeVideo() || screenLocked()) return
+         cancelPendingPlayback()
++        viewModel.updateBufferState(PlaybackBufferState.Event.REQUEST)
+ 
+         val animeId = intent.extras?.getLong("animeId") ?: -1
+         val episodeId = intent.extras?.getLong("episodeId") ?: -1
+@@ -490,8 +500,13 @@ class PlayerActivity : BaseActivity() {
+         pipReceiver = null
+         player.isExiting = true
+ 
+-        httpServer?.stop()
++        val relay = httpServer
+         httpServer = null
++        // The relay may be waiting on network I/O. Stop it independently of the
++        // native worker and Activity lifecycle; neither Main nor MPV waits for it.
++        if (relay != null) CoroutineScope(Dispatchers.IO).launch {
++            stopRelay(relay)
++        }
+ 
+         audioFocusRequest?.let {
+             AudioManagerCompat.abandonAudioFocusRequest(audioManager, it)
+@@ -1001,11 +1016,15 @@ class PlayerActivity : BaseActivity() {
+             }
+ 
+             "paused-for-cache" -> {
+-                viewModel.isLoading.update { value }
++                viewModel.updateBufferState(
++                    if (value) PlaybackBufferState.Event.CACHE_WAIT else PlaybackBufferState.Event.CACHE_READY,
++                )
+             }
+ 
+             "seeking" -> {
+-                viewModel.isLoading.update { value }
++                viewModel.updateBufferState(
++                    if (value) PlaybackBufferState.Event.SEEK else PlaybackBufferState.Event.SEEK_READY,
++                )
+             }
+ 
+             "eof-reached" -> {
+@@ -1063,11 +1082,25 @@ class PlayerActivity : BaseActivity() {
+     internal fun event(eventId: Int) {
+         if (!canHandleNativeCallbacks()) return
+         when (eventId) {
++            MPVLib.mpvEventId.MPV_EVENT_START_FILE ->
++                viewModel.updateBufferState(PlaybackBufferState.Event.START)
+             MPVLib.mpvEventId.MPV_EVENT_FILE_LOADED -> {
+-                fileLoadedJob?.cancel()
+-                fileLoadedJob = lifecycleScope.launch { fileLoaded() }
++                if (viewModel.updateBufferState(PlaybackBufferState.Event.LOADED)) {
++                    fileLoadedJob?.cancel()
++                    fileLoadedJob = lifecycleScope.launch { fileLoaded() }
++                }
++            }
++            MPVLib.mpvEventId.MPV_EVENT_SEEK ->
++                viewModel.updateBufferState(PlaybackBufferState.Event.SEEK)
++            MPVLib.mpvEventId.MPV_EVENT_PLAYBACK_RESTART ->
++                viewModel.updateBufferState(PlaybackBufferState.Event.RESTART)
++            MPVLib.mpvEventId.MPV_EVENT_END_FILE -> {
++                if (viewModel.updateBufferState(PlaybackBufferState.Event.END)) {
++                    fileLoadedJob?.cancel()
++                    viewModel.cancelNativeMetadataJobs()
++                    viewModel.updateIsLoadingEpisode(false)
++                }
+             }
+-            MPVLib.mpvEventId.MPV_EVENT_SEEK -> viewModel.isLoading.update { true }
+         }
+     }
+ 
+@@ -1322,7 +1355,7 @@ class PlayerActivity : BaseActivity() {
+         viewModel.sheetShown.update { _ -> Sheets.None }
+         viewModel.panelShown.update { _ -> Panels.None }
+         viewModel.pause()
+-        viewModel.isLoading.update { _ -> true }
++        viewModel.updateBufferState(PlaybackBufferState.Event.REQUEST)
+         viewModel.resetState()
+ 
+         lifecycleScope.launch {
+@@ -1341,7 +1374,8 @@ class PlayerActivity : BaseActivity() {
+                     if (viewModel.currentAnime.value != null && !autoPlay) {
+                         launchUI { toast(AYMR.strings.no_next_episode) }
+                     }
+-                    viewModel.isLoading.update { _ -> false }
++                    viewModel.updateBufferState(PlaybackBufferState.Event.FAILED)
++                    viewModel.updateIsLoadingEpisode(false)
+                 }
+ 
+                 else -> {
+@@ -1363,6 +1397,8 @@ class PlayerActivity : BaseActivity() {
+                             }
+                         }
+                     } else {
++                        viewModel.updateBufferState(PlaybackBufferState.Event.FAILED)
++                        viewModel.updateIsLoadingEpisode(false)
+                         logcat(LogPriority.ERROR) { "Error getting links" }
+                     }
+ 
+@@ -1387,6 +1423,7 @@ class PlayerActivity : BaseActivity() {
+             if (!canHandleNativeCallbacks() || viewModel.currentVideo.value !== video) return@launch
+             videoLoadJob?.cancel()
+             val request = videoRequests.begin()
++            viewModel.updateBufferState(PlaybackBufferState.Event.REQUEST)
+             fileLoadedJob?.cancel()
+             viewModel.cancelNativeMetadataJobs()
+             videoLoadJob = lifecycleScope.launch {
+@@ -1401,7 +1438,7 @@ class PlayerActivity : BaseActivity() {
+         try {
+             val previousServer = httpServer
+             httpServer = null
+-            withContext(Dispatchers.IO) { previousServer?.stop() }
++            withContext(NonCancellable + Dispatchers.IO) { stopRelay(previousServer) }
+             if (!videoRequests.isCurrent(request) || !canHandleNativeCallbacks()) return
+ 
+             val headers = httpOptions(video)
+@@ -1453,12 +1490,14 @@ class PlayerActivity : BaseActivity() {
+                 releaseForScreenLock()
+                 return
+             }
+-            if (!canHandleNativeCallbacks() || videoUrl == null || viewModel.currentVideo.value !== video) return
++            if (!canHandleNativeCallbacks() || viewModel.currentVideo.value !== video) return
++            checkNotNull(videoUrl) { "Unable to resolve video playback" }
+             // Transfer ownership only on Main and only for the live request.
+             httpServer = pendingServer
+             pendingServer = null
+             if (preparedVideo !== video) viewModel.updateVideo(preparedVideo)
+             // Apply per-file options together with loadfile on the ordered worker.
++            viewModel.updateBufferState(PlaybackBufferState.Event.SUBMIT)
+             val accepted = nativeCall {
+                 headers?.let { MPVLib.setOptionString("http-header-fields", it) }
+                 start?.let { MPVLib.command(arrayOf("set", "start", it)) }
+@@ -1467,7 +1506,7 @@ class PlayerActivity : BaseActivity() {
+             }
+             if (accepted != true && videoRequests.isCurrent(request) && canHandleNativeCallbacks()) {
+                 viewModel.updateIsLoadingEpisode(false)
+-                viewModel.isLoading.update { false }
++                viewModel.updateBufferState(PlaybackBufferState.Event.FAILED)
+                 toast("Unable to queue video playback. Please try again.")
+             }
+         } catch (e: CancellationException) {
+@@ -1476,12 +1515,20 @@ class PlayerActivity : BaseActivity() {
+             logcat(LogPriority.ERROR, e) { "Failed to prepare video" }
+             if (videoRequests.isCurrent(request) && canHandleNativeCallbacks()) {
+                 viewModel.updateIsLoadingEpisode(false)
+-                viewModel.isLoading.update { false }
++                viewModel.updateBufferState(PlaybackBufferState.Event.FAILED)
+                 toast(e.message)
+             }
+         } finally {
+             // A canceled request never publishes its private server to the activity.
+-            pendingServer?.let { runCatching { it.stop() } }
++            if (pendingServer != null) {
++                withContext(NonCancellable + Dispatchers.IO) { stopRelay(pendingServer) }
++            }
++        }
++    }
++
++    private fun stopRelay(server: HttpServer?) {
++        runCatching { server?.stop() }.onFailure {
++            logcat(LogPriority.WARN) { "HTTP relay shutdown failed: ${it.javaClass.simpleName}" }
+         }
+     }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
+index 7b56d480f293ee696cd5ac09bf2512fef9c454de..c387b2828eed07b3612e59fcb9ccdb69b64ed1fc 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
+@@ -208,7 +208,26 @@ class PlayerViewModel @JvmOverloads constructor(
+     val mediaTitle = MutableStateFlow("")
+     val animeTitle = MutableStateFlow("")
+ 
+-    val isLoading = MutableStateFlow(true)
++    private var bufferState = PlaybackBufferState.initial()
++    private var loadingStartedAt = android.os.SystemClock.elapsedRealtime()
++    private val _isLoading = MutableStateFlow(true)
++    val isLoading = _isLoading.asStateFlow()
++
++    // Activity requests and observer callbacks are dispatched on Main; no native reads.
++    internal fun updateBufferState(event: PlaybackBufferState.Event): Boolean {
++        val next = bufferState.apply(event)
++        if (next === bufferState) return false
++        val wasLoading = bufferState.isLoading
++        bufferState = next
++        _isLoading.value = next.isLoading
++        val now = android.os.SystemClock.elapsedRealtime()
++        if (next.isLoading && (!wasLoading || event == PlaybackBufferState.Event.REQUEST)) {
++            loadingStartedAt = now
++        } else if (wasLoading && !next.isLoading && now - loadingStartedAt >= 3_000) {
++            logcat(LogPriority.INFO) { "Playback loading ended after ${now - loadingStartedAt}ms (${event.name})" }
++        }
++        return true
++    }
+     val playbackSpeed = MutableStateFlow(playerPreferences.playerSpeed().get())
+ 
+     private val _subtitleTracks = MutableStateFlow<List<VideoTrack>>(emptyList())
+@@ -388,7 +407,7 @@ class PlayerViewModel @JvmOverloads constructor(
+     }
+ 
+     fun setPlaybackSpeed(value: Double) {
+-        activity.submitNative { MPVLib.setPropertyDouble("speed", value) }
++        activity.submitLatestNative("speed") { MPVLib.setPropertyDouble("speed", value) }
+     }
+ 
+     fun updateDecoder(decoder: Decoder) {
+@@ -757,7 +776,7 @@ class PlayerViewModel @JvmOverloads constructor(
+ 
+     fun seekTo(position: Int, precise: Boolean = true) {
+         if (position !in 0..(activity.player.duration ?: 0)) return
+-        activity.submitNative { MPVLib.command(arrayOf("seek", position.toString(), if (precise) "absolute" else "absolute+keyframes")) }
++        activity.submitLatestNative("absolute-seek") { MPVLib.command(arrayOf("seek", position.toString(), if (precise) "absolute" else "absolute+keyframes")) }
+     }
+ 
+     fun changeBrightnessTo(
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/PlayerControls.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/PlayerControls.kt
+index 840b63fac77970ea2c5f759d673b4c5353af22aa..71193791c211342cf230ce815dcc32a1f2bed47c 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/PlayerControls.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/PlayerControls.kt
+@@ -136,9 +136,11 @@ fun PlayerControls(
+         controlsShown,
+         paused,
+         isSeeking,
++        isLoading,
++        isLoadingEpisode,
+         resetControls,
+     ) {
+-        if (controlsShown && !paused && !isSeeking) {
++        if (controlsShown && !paused && !isSeeking && !isLoading && !isLoadingEpisode) {
+             delay(playerTimeToDisappear.toLong())
+             viewModel.hideControls()
+         }
