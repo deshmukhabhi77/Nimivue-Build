@@ -1,0 +1,34 @@
+{
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/AniyomiMPVView.kt": {
+    "before": "9cd038c26a6230028740b8e5732ca01432acb168f664099522eb97287658ea21",
+    "after": "26cf259b1e78f8122b7a340c9553aec761e1aefbe73d04ee78210bdc26ad1478"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackNativeQueue.java": {
+    "before": null,
+    "after": "602b9ab4d395ef22b7ed4447dde35905dda9defaaa265ca3082d9d2795df58c2"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackSnapshot.kt": {
+    "before": null,
+    "after": "97be04f609a6523a1636ee6f9b469aa96a3e0e254ce3eefea6f17512463c5b40"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt": {
+    "before": "e24153ce8bd174892e1dc3fd05dd7046342b9c4d5ae97b4aed786021b1b974e9",
+    "after": "5765762a6a0a8b4111aaf835fc24648a3e0521a2e7987457367f85b20f6e37a2"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt": {
+    "before": "82b77fcac6805e88889ee36ead2d3a6753386d73b357bc025e529d7e862f81d9",
+    "after": "38b5420bd1e08bd15ef60d823fdcc0865a005952e566e4435c041f3bf6abe1c0"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/GestureHandler.kt": {
+    "before": "875d76458cab76443a2d0f52cd84db9e1a9c9d431ad6138f3b4f4c5fbcf9805d",
+    "after": "665d72aceca3027412455bf2fb56a611002179672af4d0ee022dfaa639e8ea96"
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/PlayerControls.kt": {
+    "before": "bed4740faca9570c34ab2eaa9a83ba5344382110c259410cee0838ac6cb27a55",
+    "after": "ca20495a67627d45633a7b4411315ae522294eb8923566bdf3cd845ce394d8ba"
+  },
+  "app/src/test/java/eu/kanade/tachiyomi/ui/player/PlaybackSnapshotTest.kt": {
+    "before": null,
+    "after": "1a469516f4e7cebe6cdb3e0386ed32a65e94fa8f468c9f20c4d78dbc0ad038a8"
+  }
+}

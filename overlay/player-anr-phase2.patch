@@ -1,0 +1,1371 @@
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/AniyomiMPVView.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/AniyomiMPVView.kt
+index 9a56628..66b6757 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/AniyomiMPVView.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/AniyomiMPVView.kt
+@@ -50,60 +50,75 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
+     @Volatile
+     var isExiting = false
+ 
+-    private fun getPropertyInt(property: String): Int? {
+-        return MPVLib.getPropertyInt(property) as Int?
+-    }
++    @Volatile
++    internal var snapshot = PlaybackSnapshot()
++        private set
+ 
+-    private fun getPropertyBoolean(property: String): Boolean? {
+-        return MPVLib.getPropertyBoolean(property) as Boolean?
+-    }
++    internal var commandQueue: PlaybackNativeQueue? = null
+ 
+-    private fun getPropertyDouble(property: String): Double? {
+-        return MPVLib.getPropertyDouble(property) as Double?
++    // Snapshot publication and optimistic control changes both happen on Main.
++    internal fun updateSnapshot(update: (PlaybackSnapshot) -> PlaybackSnapshot) {
++        snapshot = update(snapshot)
+     }
+ 
+-    private fun getPropertyString(property: String): String? {
+-        return MPVLib.getPropertyString(property) as String?
+-    }
++    private fun submitCommand(block: () -> Unit): Boolean = commandQueue?.submit {
++        try {
++            block()
++        } catch (e: Exception) {
++            logcat(LogPriority.ERROR) { "Native player operation failed: ${e.javaClass.simpleName}" }
++        }
++    } == true
+ 
+     val duration: Int?
+-        get() = getPropertyInt("duration")
++        get() = snapshot.duration
+ 
+     var timePos: Int?
+-        get() = getPropertyInt("time-pos")
+-        set(position) = MPVLib.setPropertyInt("time-pos", position!!)
++        get() = snapshot.position
++        set(position) {
++            if (position != null && submitCommand { MPVLib.setPropertyInt("time-pos", position) }) {
++                updateSnapshot { it.copy(position = position) }
++            }
++        }
+ 
+     var paused: Boolean?
+-        get() = getPropertyBoolean("pause")
+-        set(paused) = MPVLib.setPropertyBoolean("pause", paused!!)
++        get() = snapshot.paused
++        set(paused) {
++            if (paused != null && submitCommand { MPVLib.setPropertyBoolean("pause", paused) }) {
++                updateSnapshot { it.copy(paused = paused) }
++            }
++        }
+ 
+     val hwdecActive: String
+-        get() = getPropertyString("hwdec-current") ?: "no"
++        get() = snapshot.decoder
+ 
+     val videoH: Int?
+-        get() = getPropertyInt("video-params/h")
+-
+-    /**
+-     * Returns the video aspect ratio. Rotation is taken into account.
+-     */
+-    fun getVideoOutAspect(): Double? {
+-        return getPropertyDouble("video-params/aspect")?.let {
+-            if (it < 0.001) return 0.0
+-            if ((getPropertyInt("video-params/rotate") ?: 0) % 180 == 90) 1.0 / it else it
+-        }
+-    }
++        get() = snapshot.height
++
++    fun getVideoOutAspect(): Double? = snapshot.outputAspect()
+ 
+     inner class TrackDelegate(private val name: String) {
+-        operator fun getValue(thisRef: Any?, property: KProperty<*>): Int {
+-            val v = getPropertyString(name)
+-            // we can get null here for "no" or other invalid value
+-            return v?.toIntOrNull() ?: -1
++        operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = when (name) {
++            "aid" -> snapshot.audio
++            "sid" -> snapshot.subtitle
++            else -> snapshot.secondarySubtitle
+         }
++
+         operator fun setValue(thisRef: Any?, property: KProperty<*>, value: Int) {
+-            if (value == -1) {
+-                MPVLib.setPropertyString(name, "no")
+-            } else {
+-                MPVLib.setPropertyInt(name, value)
++            if (submitCommand {
++                    if (value == -1) {
++                        MPVLib.setPropertyString(name, "no")
++                    } else {
++                        MPVLib.setPropertyInt(name, value)
++                    }
++                }
++            ) {
++                updateSnapshot {
++                    when (name) {
++                        "aid" -> it.copy(audio = value)
++                        "sid" -> it.copy(subtitle = value)
++                        else -> it.copy(secondarySubtitle = value)
++                    }
++                }
+             }
+         }
+     }
+@@ -205,7 +220,7 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
+ 
+         val action = if (event.action == KeyEvent.ACTION_DOWN) "keydown" else "keyup"
+         mod.add(mapped)
+-        MPVLib.command(arrayOf(action, mod.joinToString("+")))
++        submitCommand { MPVLib.command(arrayOf(action, mod.joinToString("+"))) }
+ 
+         return true
+     }
+@@ -227,6 +242,8 @@ class AniyomiMPVView(context: Context, attributes: AttributeSet) : BaseMPVView(c
+ 
+         "speed" to MPVLib.mpvFormat.MPV_FORMAT_DOUBLE,
+         "video-params/aspect" to MPVLib.mpvFormat.MPV_FORMAT_DOUBLE,
++        "video-params/h" to MPVLib.mpvFormat.MPV_FORMAT_INT64,
++        "video-params/rotate" to MPVLib.mpvFormat.MPV_FORMAT_INT64,
+ 
+         "hwdec-current" to MPVLib.mpvFormat.MPV_FORMAT_STRING,
+         "hwdec" to MPVLib.mpvFormat.MPV_FORMAT_STRING,
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackNativeQueue.java b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackNativeQueue.java
+new file mode 100644
+index 0000000..3b3f1ec
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackNativeQueue.java
+@@ -0,0 +1,73 @@
++package eu.kanade.tachiyomi.ui.player;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.ArrayBlockingQueue;
++import java.util.concurrent.Future;
++import java.util.concurrent.RejectedExecutionException;
++import java.util.concurrent.ThreadPoolExecutor;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.atomic.AtomicBoolean;
++
++/**
++ * One bounded command lane per native MPV session. MPV's JNI handle is process-global.
++ * Never wait for this lane from Android's main thread. Closing discards pending jobs,
++ * lets the already-running native call finish, and destroys the handle in order.
++ */
++public final class PlaybackNativeQueue {
++    private static final AtomicBoolean OWNED = new AtomicBoolean(false);
++    private static final int CAPACITY = 64;
++
++    private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
++            1, 1, 0L, TimeUnit.MILLISECONDS,
++            new ArrayBlockingQueue<>(CAPACITY),
++            task -> {
++                Thread thread = new Thread(task, "Nimi-MPV");
++                thread.setDaemon(true);
++                return thread;
++            });
++    private boolean closing;
++
++    private PlaybackNativeQueue() {}
++
++    public static PlaybackNativeQueue tryOpen() {
++        if (!OWNED.compareAndSet(false, true)) return null;
++        return new PlaybackNativeQueue();
++    }
++
++    public synchronized boolean submit(Runnable task) {
++        if (closing) return false;
++        try {
++            executor.execute(task);
++            return true;
++        } catch (RejectedExecutionException ignored) {
++            return false;
++        }
++    }
++
++    public synchronized void discardPending() {
++        if (closing) return;
++        discardQueuedTasks();
++    }
++
++    private void discardQueuedTasks() {
++        List<Runnable> queued = new ArrayList<>();
++        executor.getQueue().drainTo(queued);
++        for (Runnable task : queued) {
++            if (task instanceof Future<?>) ((Future<?>) task).cancel(false);
++        }
++    }
++
++    /** Returns immediately; reopening remains forbidden until destruction succeeds. */
++    public synchronized void close(Runnable destroy) {
++        if (closing) return;
++        closing = true;
++        discardQueuedTasks();
++        executor.execute(() -> {
++            destroy.run();
++            // Failure here deliberately leaves the global handle claimed for this process.
++            OWNED.set(false);
++        });
++        executor.shutdown();
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackSnapshot.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackSnapshot.kt
+new file mode 100644
+index 0000000..28f1cff
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlaybackSnapshot.kt
+@@ -0,0 +1,23 @@
++package eu.kanade.tachiyomi.ui.player
++
++/** Last observed native playback values. UI reads never wait for the decoder. */
++internal data class PlaybackSnapshot(
++    val paused: Boolean = true,
++    val position: Int? = null,
++    val duration: Int? = null,
++    val height: Int? = null,
++    val aspect: Double? = null,
++    val rotation: Int = 0,
++    val decoder: String = "no",
++    val audio: Int = -1,
++    val subtitle: Int = -1,
++    val secondarySubtitle: Int = -1,
++) {
++    fun outputAspect(): Double? = aspect?.let {
++        when {
++            !it.isFinite() || it < 0.001 -> null
++            rotation % 180 == 90 -> 1.0 / it
++            else -> it
++        }
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
+index 74c88df..f72d2ef 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerActivity.kt
+@@ -96,6 +96,7 @@ import kotlinx.coroutines.flow.launchIn
+ import kotlinx.coroutines.flow.onEach
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
++import kotlinx.coroutines.suspendCancellableCoroutine
+ import kotlinx.coroutines.withContext
+ import kotlinx.serialization.json.Json
+ import logcat.LogPriority
+@@ -112,6 +113,9 @@ import uy.kohesive.injekt.api.get
+ import java.io.IOException
+ import java.io.InputStream
+ import java.io.OutputStream
++import java.util.concurrent.FutureTask
++import java.util.concurrent.TimeUnit
++import kotlin.coroutines.resume
+ import kotlin.math.ceil
+ import kotlin.math.floor
+ import kotlin.time.Duration.Companion.seconds
+@@ -160,6 +164,68 @@ class PlayerActivity : BaseActivity() {
+     private var videoLoadJob: Job? = null
+     private var episodeInitJob: Job? = null
+     private val videoRequests = PlaybackRequestGate()
++    @Volatile
++    private var nativeQueue: PlaybackNativeQueue? = null
++
++    // All queued work is serialized with native destruction. The UI never waits for it.
++    internal fun submitNative(block: () -> Unit): Boolean {
++        if (!canLoadNativeVideo()) return false
++        return nativeQueue?.submit {
++            val started = System.nanoTime()
++            try {
++                block()
++            } catch (e: Exception) {
++                logcat(LogPriority.ERROR) { "Native player operation failed: ${e.javaClass.simpleName}" }
++            } finally {
++                logSlowNativeOperation(started)
++            }
++        } == true
++    }
++
++    private fun logSlowNativeOperation(started: Long) {
++        val elapsed = (System.nanoTime() - started) / 1_000_000
++        if (elapsed >= 500) logcat(LogPriority.WARN) { "Native player operation took ${elapsed}ms" }
++    }
++
++    internal suspend fun <T> nativeCall(block: () -> T): T? = suspendCancellableCoroutine { continuation ->
++        if (!canLoadNativeVideo()) {
++            continuation.resume(null)
++            return@suspendCancellableCoroutine
++        }
++        val task = object : FutureTask<T>(
++            {
++                val started = System.nanoTime()
++                try {
++                    block()
++                } finally {
++                    logSlowNativeOperation(started)
++                }
++            },
++        ) {
++            override fun done() {
++                if (!continuation.isActive) return
++                // FutureTask invokes done only after completion; get() cannot wait here.
++                val result = runCatching { get() }.getOrNull()
++                continuation.resume(result)
++            }
++        }
++        continuation.invokeOnCancellation { task.cancel(false) }
++        if (nativeQueue?.submit(task) != true) task.cancel(false)
++    }
++
++    // Used only by the existing background screenshot save/share jobs.
++    internal fun <T> nativeBackgroundCall(block: () -> T): T? {
++        if (Looper.myLooper() == Looper.getMainLooper() || !playerReady) return null
++        val task = FutureTask<T> { block() }
++        if (nativeQueue?.submit(task) != true) return null
++        return try {
++            task.get(10, TimeUnit.SECONDS)
++        } catch (e: Exception) {
++            task.cancel(false)
++            null
++        }
++    }
++
+     private var screenOffReceiverRegistered = false
+     private val keyguardManager by lazy { getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager }
+     private val screenOffReceiver = object : BroadcastReceiver() {
+@@ -206,13 +272,10 @@ class PlayerActivity : BaseActivity() {
+         viewModel.markPlaybackStopped()
+         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+         viewModel.saveCurrentEpisodeWatchingProgress()
+-        try {
+-            MPVLib.command(arrayOf("stop"))
+-        } catch (e: Exception) {
+-            logcat(LogPriority.ERROR, e) { "Failed to stop player during screen lock" }
+-        } finally {
+-            finish()
+-        }
++        // Do not wait for the native handle while Android is locking the display.
++        // onDestroy queues stop + destroy after the in-flight native operation.
++        nativeQueue?.discardPending()
++        finish()
+     }
+ 
+     private fun cancelPendingPlayback() {
+@@ -221,9 +284,12 @@ class PlayerActivity : BaseActivity() {
+         episodeInitJob?.cancel()
+         fileLoadedJob?.cancel()
+         viewModel.cancelHosterVideoLinksJob()
++        viewModel.cancelNativeMetadataJobs()
+     }
+ 
+     private fun pauseForHiddenScreen() {
++        // Prioritize lifecycle pause over pending UI actions, without interrupting JNI.
++        nativeQueue?.discardPending()
+         viewModel.pause()
+         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+         viewModel.saveCurrentEpisodeWatchingProgress()
+@@ -324,11 +390,19 @@ class PlayerActivity : BaseActivity() {
+         enableEdgeToEdge()
+         registerSecureActivity(this)
+         super.onCreate(savedInstanceState)
++        val queue = PlaybackNativeQueue.tryOpen()
++        if (queue == null) {
++            toast("Player is still closing. Please try again.")
++            finish()
++            return
++        }
++        nativeQueue = queue
+         setContentView(binding.root)
+ 
+         // Release existing cover cache before allocating the native video player.
+         (application as? App)?.releaseCoverMemoryForPlayer()
+         setupPlayerMPV()
++        player.commandQueue = queue
+         playerReady = true
+         ContextCompat.registerReceiver(
+             this,
+@@ -400,6 +474,11 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     override fun onDestroy() {
++        val queue = nativeQueue
++        if (queue == null) {
++            super.onDestroy()
++            return
++        }
+         playbackVisible = false
+         playerReady = false
+         cancelPendingPlayback()
+@@ -431,12 +510,27 @@ class PlayerActivity : BaseActivity() {
+ 
+         MPVLib.removeLogObserver(playerObserver)
+         MPVLib.removeObserver(playerObserver)
+-        player.destroy()
+-
++        // The wrapper's destroy() normally removes this SurfaceHolder callback first.
++        // Keep the View/holder operation on Main, but serialize native teardown on the lane.
++        player.holder.removeCallback(player)
++        player.commandQueue = null
++        nativeQueue = null
+         super.onDestroy()
++        queue.close {
++            try {
++                MPVLib.command(arrayOf("stop"))
++            } catch (e: Exception) {
++                logcat(LogPriority.ERROR) { "Native stop failed: ${e.javaClass.simpleName}" }
++            }
++            MPVLib.destroy()
++        }
+     }
+ 
+     override fun onPause() {
++        if (nativeQueue == null) {
++            super.onPause()
++            return
++        }
+         viewModel.saveCurrentEpisodeWatchingProgress()
+         if (screenLocked()) releaseForScreenLock()
+         if (screenLockExit) {
+@@ -457,7 +551,8 @@ class PlayerActivity : BaseActivity() {
+         player.isExiting = true
+         if (isFinishing) {
+             viewModel.deletePendingEpisodes()
+-            MPVLib.command(arrayOf("stop"))
++            // Native stop is performed by the ordered close in onDestroy.
++            nativeQueue?.discardPending()
+         } else {
+             pauseForHiddenScreen()
+         }
+@@ -466,6 +561,10 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     override fun onStop() {
++        if (nativeQueue == null) {
++            super.onStop()
++            return
++        }
+         // A stopped activity is not visible, including a hidden or locked PiP window.
+         if (screenLocked()) releaseForScreenLock()
+         if (screenLockExit) {
+@@ -521,6 +620,7 @@ class PlayerActivity : BaseActivity() {
+ 
+     override fun onStart() {
+         super.onStart()
++        if (nativeQueue == null) return
+         if (screenLockExit || screenLocked()) {
+             releaseForScreenLock()
+             return
+@@ -558,12 +658,6 @@ class PlayerActivity : BaseActivity() {
+         }
+     }
+ 
+-    private fun executeMPVCommand(commands: Array<String>) {
+-        if (!player.isExiting) {
+-            MPVLib.command(commands)
+-        }
+-    }
+-
+     private fun UniFile.writeText(text: String) {
+         this.openOutputStream().use {
+             it.write(text.toByteArray())
+@@ -678,8 +772,11 @@ class PlayerActivity : BaseActivity() {
+ 
+             withContext(Dispatchers.Main) {
+                 if (!canLoadNativeVideo() || screenLocked()) return@withContext
+-                MPVLib.setPropertyString("sub-fonts-dir", fontsDirectory.filePath!!)
+-                MPVLib.setPropertyString("osd-fonts-dir", fontsDirectory.filePath!!)
++                val path = fontsDirectory.filePath!!
++                submitNative {
++                    MPVLib.setPropertyString("sub-fonts-dir", path)
++                    MPVLib.setPropertyString("osd-fonts-dir", path)
++                }
+             }
+         }
+     }
+@@ -730,7 +827,8 @@ class PlayerActivity : BaseActivity() {
+             withContext(Dispatchers.Main) {
+                 if (!canLoadNativeVideo() || screenLocked()) return@withContext
+                 file?.let {
+-                    MPVLib.command(arrayOf("load-script", it.filePath))
++                    val path = it.filePath
++                    submitNative { MPVLib.command(arrayOf("load-script", path)) }
+                 }
+             }
+         }
+@@ -738,7 +836,9 @@ class PlayerActivity : BaseActivity() {
+ 
+     private fun setupPlayerAudio() {
+         with(audioPreferences) {
+-            audioChannels().get().let { MPVLib.setPropertyString(it.property, it.value) }
++            audioChannels().get().let { channels ->
++                submitNative { MPVLib.setPropertyString(channels.property, channels.value) }
++            }
+ 
+             val request = AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN).also {
+                 it.setAudioAttributes(
+@@ -770,9 +870,9 @@ class PlayerActivity : BaseActivity() {
+             }
+ 
+             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+-                MPVLib.command(arrayOf("multiply", "volume", "0.5"))
++                submitNative { MPVLib.command(arrayOf("multiply", "volume", "0.5")) }
+                 restoreAudioFocus = {
+-                    MPVLib.command(arrayOf("multiply", "volume", "2"))
++                    submitNative { MPVLib.command(arrayOf("multiply", "volume", "2")) }
+                 }
+             }
+ 
+@@ -788,6 +888,10 @@ class PlayerActivity : BaseActivity() {
+     }
+ 
+     override fun onResume() {
++        if (nativeQueue == null) {
++            super.onResume()
++            return
++        }
+         if (screenLockExit || screenLocked()) {
+             releaseForScreenLock()
+             super.onResume()
+@@ -832,6 +936,7 @@ class PlayerActivity : BaseActivity() {
+         if (!canHandleNativeCallbacks()) return
+         when (property) {
+             "time-pos" -> {
++                player.updateSnapshot { it.copy(position = value.toInt()) }
+                 viewModel.updatePlayBackPos(value.toFloat())
+                 viewModel.setChapter(value.toFloat())
+             }
+@@ -839,7 +944,18 @@ class PlayerActivity : BaseActivity() {
+             "volume" -> viewModel.setMPVVolume(value.toInt())
+             "volume-max" -> viewModel.volumeBoostCap = value.toInt() - 100
+             // "chapter" -> viewModel.updateChapter(value)
+-            "duration" -> viewModel.duration.update { value.toFloat() }
++            "duration" -> {
++                player.updateSnapshot { it.copy(duration = value.toInt()) }
++                viewModel.duration.update { value.toFloat() }
++            }
++
++            "video-params/h" -> player.updateSnapshot { it.copy(height = value.toInt()) }
++            "video-params/rotate" -> {
++                player.updateSnapshot { it.copy(rotation = value.toInt()) }
++                if (playerPreferences.defaultPlayerOrientationType().get() == PlayerOrientation.Video) {
++                    setupPlayerOrientation()
++                }
++            }
+             "user-data/current-anime/intro-length" -> viewModel.setAnimeSkipIntroLength(value)
+         }
+     }
+@@ -848,8 +964,10 @@ class PlayerActivity : BaseActivity() {
+         if (!canHandleNativeCallbacks()) return
+         when (property) {
+             "chapter-list" -> {
+-                viewModel.loadChapters()
+-                viewModel.updateChapter(0)
++                viewModel.loadChapters {
++                    setupChapters()
++                    viewModel.updateChapter(0)
++                }
+             }
+             "track-list" -> viewModel.loadTracks()
+         }
+@@ -869,11 +987,11 @@ class PlayerActivity : BaseActivity() {
+         if (!canHandleNativeCallbacks()) return
+         when (property) {
+             "pause" -> {
+-                if (value && player.paused == true) {
+-                    viewModel.pause()
++                player.updateSnapshot { it.copy(paused = value) }
++                viewModel.applyNativePauseState(value)
++                if (value) {
+                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+-                } else if (!value && player.paused == false) {
+-                    viewModel.unpause()
++                } else {
+                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                 }
+ 
+@@ -900,19 +1018,29 @@ class PlayerActivity : BaseActivity() {
+         when (it) {
+             "auto" -> null
+             "no" -> -1
+-            else -> it.toInt()
++            else -> it.toIntOrNull()
+         }
+     }
+ 
+     internal fun onObserverEvent(property: String, value: String) {
+         if (!canHandleNativeCallbacks()) return
+         when (property.substringBeforeLast("/")) {
+-            "aid" -> trackId(value)?.let { viewModel.updateAudio(it) }
+-            "sid" -> trackId(value)?.let { viewModel.updateSubtitle(it, viewModel.selectedSubtitles.value.second) }
+-            "secondary-sid" -> trackId(value)?.let {
+-                viewModel.updateSubtitle(viewModel.selectedSubtitles.value.first, it)
++            "aid" -> trackId(value)?.let { id ->
++                player.updateSnapshot { it.copy(audio = id) }
++                viewModel.updateAudio(id)
++            }
++            "sid" -> trackId(value)?.let { id ->
++                player.updateSnapshot { it.copy(subtitle = id) }
++                viewModel.updateSubtitle(id, viewModel.selectedSubtitles.value.second)
++            }
++            "secondary-sid" -> trackId(value)?.let { id ->
++                player.updateSnapshot { it.copy(secondarySubtitle = id) }
++                viewModel.updateSubtitle(viewModel.selectedSubtitles.value.first, id)
++            }
++            "hwdec-current" -> {
++                player.updateSnapshot { it.copy(decoder = value) }
++                viewModel.getDecoder()
+             }
+-            "hwdec", "hwdec-current" -> viewModel.getDecoder()
+             "user-data/aniyomi" -> viewModel.handleLuaInvocation(property, value)
+         }
+     }
+@@ -922,7 +1050,13 @@ class PlayerActivity : BaseActivity() {
+         if (!canHandleNativeCallbacks()) return
+         when (property) {
+             "speed" -> viewModel.playbackSpeed.update { value.toFloat() }
+-            "video-params/aspect" -> if (isPipSupportedAndEnabled) createPipParams()
++            "video-params/aspect" -> {
++                player.updateSnapshot { it.copy(aspect = value) }
++                if (playerPreferences.defaultPlayerOrientationType().get() == PlayerOrientation.Video) {
++                    setupPlayerOrientation()
++                }
++                if (isPipSupportedAndEnabled) runCatching { setPictureInPictureParams(createPipParams()) }
++            }
+         }
+     }
+ 
+@@ -963,11 +1097,11 @@ class PlayerActivity : BaseActivity() {
+             ),
+         )
+         builder.setSourceRectHint(pipRect)
+-        player.videoH?.let {
+-            val height = it
+-            val width = it * player.getVideoOutAspect()!!
+-            val rational = Rational(height, width.toInt()).toFloat()
+-            if (rational in 0.42..2.38) builder.setAspectRatio(Rational(width.toInt(), height))
++        val height = player.videoH
++        val aspect = player.getVideoOutAspect()
++        if (height != null && height > 0 && aspect != null) {
++            val width = (height * aspect).toInt()
++            if (width > 0 && aspect in 0.42..2.38) builder.setAspectRatio(Rational(width, height))
+         }
+         return builder.build()
+     }
+@@ -1080,7 +1214,7 @@ class PlayerActivity : BaseActivity() {
+                                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                             }
+                             SingleActionGesture.Custom -> {
+-                                MPVLib.command(arrayOf("keypress", CustomKeyCodes.MediaPlay.keyCode))
++                                submitNative { MPVLib.command(arrayOf("keypress", CustomKeyCodes.MediaPlay.keyCode)) }
+                             }
+ 
+                             SingleActionGesture.Switch -> {}
+@@ -1098,7 +1232,7 @@ class PlayerActivity : BaseActivity() {
+                                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                             }
+                             SingleActionGesture.Custom -> {
+-                                MPVLib.command(arrayOf("keypress", CustomKeyCodes.MediaPlay.keyCode))
++                                submitNative { MPVLib.command(arrayOf("keypress", CustomKeyCodes.MediaPlay.keyCode)) }
+                             }
+ 
+                             SingleActionGesture.Switch -> {}
+@@ -1116,7 +1250,7 @@ class PlayerActivity : BaseActivity() {
+                                 viewModel.pauseUnpause()
+                             }
+                             SingleActionGesture.Custom -> {
+-                                MPVLib.command(arrayOf("keypress", CustomKeyCodes.MediaPrevious.keyCode))
++                                submitNative { MPVLib.command(arrayOf("keypress", CustomKeyCodes.MediaPrevious.keyCode)) }
+                             }
+ 
+                             SingleActionGesture.Switch -> viewModel.changeEpisode(true)
+@@ -1134,7 +1268,7 @@ class PlayerActivity : BaseActivity() {
+                                 viewModel.pauseUnpause()
+                             }
+                             SingleActionGesture.Custom -> {
+-                                MPVLib.command(arrayOf("keypress", CustomKeyCodes.MediaNext.keyCode))
++                                submitNative { MPVLib.command(arrayOf("keypress", CustomKeyCodes.MediaNext.keyCode)) }
+                             }
+ 
+                             SingleActionGesture.Switch -> viewModel.changeEpisode(false)
+@@ -1195,6 +1329,7 @@ class PlayerActivity : BaseActivity() {
+             viewModel.updateIsLoadingEpisode(true)
+             viewModel.updateIsLoadingHosters(true)
+             viewModel.cancelHosterVideoLinksJob()
++        viewModel.cancelNativeMetadataJobs()
+ 
+             val pipEpisodeToasts = playerPreferences.pipEpisodeToasts().get()
+             val switchMethod = viewModel.loadEpisode(episodeId)
+@@ -1253,6 +1388,7 @@ class PlayerActivity : BaseActivity() {
+             videoLoadJob?.cancel()
+             val request = videoRequests.begin()
+             fileLoadedJob?.cancel()
++            viewModel.cancelNativeMetadataJobs()
+             videoLoadJob = lifecycleScope.launch {
+                 prepareVideo(video, position, request)
+             }
+@@ -1263,12 +1399,13 @@ class PlayerActivity : BaseActivity() {
+         if (!videoRequests.isCurrent(request) || !canHandleNativeCallbacks()) return
+         var pendingServer: HttpServer? = null
+         try {
+-            httpServer?.stop()
++            val previousServer = httpServer
+             httpServer = null
++            withContext(Dispatchers.IO) { previousServer?.stop() }
++            if (!videoRequests.isCurrent(request) || !canHandleNativeCallbacks()) return
+ 
+-            setHttpOptions(video)
+-
+-            if (viewModel.isLoadingEpisode.value) {
++            val headers = httpOptions(video)
++            val start = if (viewModel.isLoadingEpisode.value) {
+                 viewModel.currentEpisode.value?.let { episode ->
+                     val preservePos = playerPreferences.preserveWatchingPosition().get()
+                     val resumePosition = position
+@@ -1277,12 +1414,10 @@ class PlayerActivity : BaseActivity() {
+                         } else {
+                             episode.last_second_seen
+                         }
+-                    MPVLib.command(arrayOf("set", "start", "${resumePosition / 1000F}"))
++                    (resumePosition / 1000F).toString()
+                 }
+             } else {
+-                player.timePos?.let {
+-                    MPVLib.command(arrayOf("set", "start", "$it"))
+-                }
++                player.timePos?.toString()
+             }
+ 
+             val videoOptions = video.mpvArgs.joinToString(",") { (option, value) ->
+@@ -1323,7 +1458,18 @@ class PlayerActivity : BaseActivity() {
+             httpServer = pendingServer
+             pendingServer = null
+             if (preparedVideo !== video) viewModel.updateVideo(preparedVideo)
+-            MPVLib.command(arrayOf("loadfile", videoUrl, "replace", "0", videoOptions))
++            // Apply per-file options together with loadfile on the ordered worker.
++            val accepted = nativeCall {
++                headers?.let { MPVLib.setOptionString("http-header-fields", it) }
++                start?.let { MPVLib.command(arrayOf("set", "start", it)) }
++                MPVLib.command(arrayOf("loadfile", videoUrl, "replace", "0", videoOptions))
++                true
++            }
++            if (accepted != true && videoRequests.isCurrent(request) && canHandleNativeCallbacks()) {
++                viewModel.updateIsLoadingEpisode(false)
++                viewModel.isLoading.update { false }
++                toast("Unable to queue video playback. Please try again.")
++            }
+         } catch (e: CancellationException) {
+             throw e
+         } catch (e: Exception) {
+@@ -1383,25 +1529,18 @@ class PlayerActivity : BaseActivity() {
+             ?: videoUrl
+     }
+ 
+-    fun setHttpOptions(video: Video) {
+-        if (viewModel.isEpisodeOnline() != true) return
+-        val source = viewModel.currentSource.value as? AnimeHttpSource ?: return
++    private fun httpOptions(video: Video): String? {
++        if (viewModel.isEpisodeOnline() != true) return null
++        val source = viewModel.currentSource.value as? AnimeHttpSource ?: return null
+ 
+         val headers = (video.headers ?: source.headers)
+             .toMultimap()
+             .mapValues { it.value.firstOrNull() ?: "" }
+             .toMutableMap()
+ 
+-        val httpHeaderString = headers.map {
++        return headers.map {
+             it.key + ": " + it.value.replace(",", "\\,")
+         }.joinToString(",")
+-
+-        MPVLib.setOptionString("http-header-fields", httpHeaderString)
+-
+-        // need to fix the cache
+-        // MPVLib.setOptionString("cache-on-disk", "yes")
+-        // val cacheDir = File(applicationContext.filesDir, "media").path
+-        // MPVLib.setOptionString("cache-dir", cacheDir)
+     }
+ 
+     /**
+@@ -1466,6 +1605,7 @@ class PlayerActivity : BaseActivity() {
+             return
+         }
+         setMpvOptions()
++        if (!canHandleNativeCallbacks()) return
+         setMpvMediaTitle()
+         setupPlayerOrientation()
+         setupChapters()
+@@ -1495,7 +1635,7 @@ class PlayerActivity : BaseActivity() {
+         }
+     }
+ 
+-    private fun setMpvOptions() {
++    private suspend fun setMpvOptions() {
+         if (player.isExiting) return
+         val video = viewModel.currentVideo.value ?: return
+ 
+@@ -1504,25 +1644,22 @@ class PlayerActivity : BaseActivity() {
+             return
+         }
+ 
+-        try {
+-            val metadata = Json.decodeFromString<Map<String, String>>(
+-                MPVLib.getPropertyString("metadata"),
+-            )
+-
+-            val opts = metadata[Video.MPV_ARGS_TAG]
+-                ?.split(";")
+-                ?.map { it.split("=", limit = 2) }
+-                ?: return
+-
+-            opts.forEach { (option, value) ->
+-                MPVLib.setPropertyString(option, value)
++        nativeCall {
++            try {
++                val metadata = Json.decodeFromString<Map<String, String>>(
++                    MPVLib.getPropertyString("metadata"),
++                )
++                metadata[Video.MPV_ARGS_TAG]
++                    ?.split(";")
++                    ?.map { it.split("=", limit = 2) }
++                    ?.forEach { (option, value) -> MPVLib.setPropertyString(option, value) }
++            } catch (e: Exception) {
++                logcat(LogPriority.ERROR) { "Failed to read video metadata: ${e.javaClass.simpleName}" }
+             }
+-        } catch (e: Exception) {
+-            logcat(LogPriority.ERROR, e) { "Failed to read video metadata" }
+         }
+     }
+ 
+-    private fun setupTracks() {
++    private suspend fun setupTracks() {
+         if (player.isExiting) return
+         viewModel.isLoadingTracks.update { _ -> true }
+ 
+@@ -1532,18 +1669,24 @@ class PlayerActivity : BaseActivity() {
+         // If no external audio or subtitle tracks are present, loadTracks() won't be
+         // called and we need to call onFinishLoadingTracks() manually
+         if (audioTracks == null && subtitleTracks == null) {
+-            viewModel.onFinishLoadingTracks()
++            viewModel.isLoadingTracks.update { false }
++            viewModel.loadTracks()
+             return
+         }
+ 
+-        audioTracks?.forEach { audio ->
+-            executeMPVCommand(arrayOf("audio-add", audio.url, "auto", audio.lang))
+-        }
+-        subtitleTracks?.forEach { sub ->
+-            executeMPVCommand(arrayOf("sub-add", sub.url, "auto", sub.lang))
++        val loaded = nativeCall {
++            audioTracks?.forEach { audio ->
++                MPVLib.command(arrayOf("audio-add", audio.url, "auto", audio.lang))
++            }
++            subtitleTracks?.forEach { sub ->
++                MPVLib.command(arrayOf("sub-add", sub.url, "auto", sub.lang))
++            }
++            true
+         }
+-
++        if (!canHandleNativeCallbacks()) return
+         viewModel.isLoadingTracks.update { _ -> false }
++        // Request one final snapshot even if all track events arrived while additions ran.
++        if (loaded == true) viewModel.loadTracks() else viewModel.onFinishLoadingTracks()
+     }
+ 
+     private fun setupChapters() {
+@@ -1577,8 +1720,6 @@ class PlayerActivity : BaseActivity() {
+         val episode = viewModel.currentEpisode.value ?: return
+ 
+         // Write to mpv table
+-        MPVLib.setPropertyString("user-data/current-anime/episode-title", episode.name)
+-
+         val epNumber = episode.episode_number.let { number ->
+             if (ceil(number) == floor(number)) number.toInt() else number
+         }.toString().padStart(2, '0')
+@@ -1590,7 +1731,10 @@ class PlayerActivity : BaseActivity() {
+             episode.name,
+         )
+ 
+-        MPVLib.setPropertyString("force-media-title", title)
++        submitNative {
++            MPVLib.setPropertyString("user-data/current-anime/episode-title", episode.name)
++            MPVLib.setPropertyString("force-media-title", title)
++        }
+     }
+ 
+     private fun endFile(eofReached: Boolean) {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
+index ad34dd0..7b56d48 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/PlayerViewModel.kt
+@@ -108,7 +108,6 @@ import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.flow.receiveAsFlow
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.runBlocking
+ import logcat.LogPriority
+ import tachiyomi.core.common.i18n.stringResource
+ import tachiyomi.core.common.util.lang.launchIO
+@@ -203,7 +202,7 @@ class PlayerViewModel @JvmOverloads constructor(
+     private val _isLoadingEpisode = MutableStateFlow(false)
+     val isLoadingEpisode = _isLoadingEpisode.asStateFlow()
+ 
+-    private val _currentDecoder = MutableStateFlow(getDecoderFromValue(MPVLib.getPropertyString("hwdec")))
++    private val _currentDecoder = MutableStateFlow(getDecoderFromValue("no"))
+     val currentDecoder = _currentDecoder.asStateFlow()
+ 
+     val mediaTitle = MutableStateFlow("")
+@@ -292,8 +291,8 @@ class PlayerViewModel @JvmOverloads constructor(
+         }.getOrElse { 0f },
+     )
+     val currentVolume = MutableStateFlow(activity.audioManager.getStreamVolume(AudioManager.STREAM_MUSIC))
+-    val currentMPVVolume = MutableStateFlow(MPVLib.getPropertyInt("volume"))
+-    var volumeBoostCap: Int = MPVLib.getPropertyInt("volume-max")
++    val currentMPVVolume = MutableStateFlow(100)
++    var volumeBoostCap: Int = 0
+ 
+     // Pair(startingPosition, seekAmount)
+     val gestureSeekAmount = MutableStateFlow<Pair<Int, Int>?>(null)
+@@ -385,69 +384,55 @@ class PlayerViewModel @JvmOverloads constructor(
+     }
+ 
+     fun getDecoder() {
+-        _currentDecoder.update { getDecoderFromValue(activity.player.hwdecActive) }
++        _currentDecoder.update { Decoder.entries.firstOrNull { it.value == activity.player.hwdecActive } ?: Decoder.SW }
+     }
+ 
+-    fun updateDecoder(decoder: Decoder) {
+-        MPVLib.setPropertyString("hwdec", decoder.value)
++    fun setPlaybackSpeed(value: Double) {
++        activity.submitNative { MPVLib.setPropertyDouble("speed", value) }
+     }
+ 
+-    val getTrackLanguage: (Int) -> String = {
+-        if (it != -1) {
+-            MPVLib.getPropertyString("track-list/$it/lang") ?: ""
+-        } else {
+-            activity.stringResource(MR.strings.off)
+-        }
+-    }
+-    val getTrackTitle: (Int) -> String = {
+-        if (it != -1) {
+-            MPVLib.getPropertyString("track-list/$it/title") ?: ""
+-        } else {
+-            activity.stringResource(MR.strings.off)
+-        }
+-    }
+-    val getTrackMPVId: (Int) -> Int = {
+-        if (it != -1) {
+-            MPVLib.getPropertyInt("track-list/$it/id")
+-        } else {
+-            -1
+-        }
+-    }
+-    val getTrackType: (Int) -> String? = {
+-        MPVLib.getPropertyString("track-list/$it/type")
++    fun updateDecoder(decoder: Decoder) {
++        activity.submitNative { MPVLib.setPropertyString("hwdec", decoder.value) }
+     }
+ 
+     private var trackLoadingJob: Job? = null
++    private var chapterLoadingJob: Job? = null
++
++    internal fun cancelNativeMetadataJobs() {
++        trackLoadingJob?.cancel()
++        chapterLoadingJob?.cancel()
++    }
++
+     fun loadTracks() {
+         trackLoadingJob?.cancel()
+         trackLoadingJob = viewModelScope.launch {
+             if (!activity.canHandleNativeCallbacks()) return@launch
+-            val possibleTrackTypes = listOf("audio", "sub")
+-            val subTracks = mutableListOf<VideoTrack>()
+-            val audioTracks = mutableListOf(
+-                VideoTrack(-1, activity.stringResource(MR.strings.off), null),
+-            )
+-            try {
+-                val tracksCount = MPVLib.getPropertyInt("track-list/count") ?: 0
+-                for (i in 0..<tracksCount) {
+-                    val type = getTrackType(i)
+-                    if (!possibleTrackTypes.contains(type) || type == null) continue
+-                    when (type) {
+-                        "sub" -> subTracks.add(VideoTrack(getTrackMPVId(i), getTrackTitle(i), getTrackLanguage(i)))
+-                        "audio" -> audioTracks.add(VideoTrack(getTrackMPVId(i), getTrackTitle(i), getTrackLanguage(i)))
+-                        else -> error("Unrecognized track type")
+-                    }
++            val video = currentVideo.value
++            val episode = currentEpisode.value?.id
++            val off = activity.stringResource(MR.strings.off)
++            val tracks = activity.nativeCall {
++                val subTracks = mutableListOf<VideoTrack>()
++                val audioTracks = mutableListOf(VideoTrack(-1, off, null))
++                val count = (MPVLib.getPropertyInt("track-list/count") as Int?) ?: 0
++                for (i in 0..<count.coerceAtMost(256)) {
++                    val type = MPVLib.getPropertyString("track-list/$i/type")
++                    if (type != "audio" && type != "sub") continue
++                    val id = MPVLib.getPropertyInt("track-list/$i/id") as Int? ?: continue
++                    val title = MPVLib.getPropertyString("track-list/$i/title") as String? ?: ""
++                    val lang = MPVLib.getPropertyString("track-list/$i/lang") as String? ?: ""
++                    val track = VideoTrack(id, title, lang)
++                    if (type == "sub") subTracks.add(track) else audioTracks.add(track)
+                 }
+-            } catch (e: NullPointerException) {
+-                logcat(LogPriority.ERROR) { "Couldn't load tracks, probably cause mpv was destroyed" }
+-                return@launch
++                subTracks to audioTracks
+             }
+-            _subtitleTracks.update { subTracks }
+-            _audioTracks.update { audioTracks }
+-
+-            if (!isLoadingTracks.value) {
+-                onFinishLoadingTracks()
++            if (!activity.canHandleNativeCallbacks() || currentVideo.value !== video || currentEpisode.value?.id != episode) return@launch
++            if (tracks == null) {
++                if (!isLoadingTracks.value) onFinishLoadingTracks()
++                return@launch
+             }
++            _subtitleTracks.update { tracks.first }
++            _audioTracks.update { tracks.second }
++            if (!isLoadingTracks.value) onFinishLoadingTracks()
+         }
+     }
+ 
+@@ -480,21 +465,26 @@ class PlayerViewModel @JvmOverloads constructor(
+         val language: String?,
+     )
+ 
+-    fun loadChapters() {
+-        val chapters = mutableListOf<IndexedSegment>()
+-        val count = MPVLib.getPropertyInt("chapter-list/count")!!
+-        for (i in 0 until count) {
+-            val title = MPVLib.getPropertyString("chapter-list/$i/title")
+-            val time = MPVLib.getPropertyInt("chapter-list/$i/time")!!
+-            chapters.add(
+-                IndexedSegment(
+-                    name = title,
+-                    start = time.toFloat(),
+-                    index = 0,
+-                ),
+-            )
++    fun loadChapters(onLoaded: () -> Unit) {
++        chapterLoadingJob?.cancel()
++        chapterLoadingJob = viewModelScope.launch {
++            if (!activity.canHandleNativeCallbacks()) return@launch
++            val video = currentVideo.value
++            val episode = currentEpisode.value?.id
++            val chapters = activity.nativeCall {
++                val count = (MPVLib.getPropertyInt("chapter-list/count") as Int?) ?: 0
++                buildList {
++                    for (i in 0 until count.coerceAtMost(1024)) {
++                        val title = MPVLib.getPropertyString("chapter-list/$i/title") as String? ?: ""
++                        val time = MPVLib.getPropertyInt("chapter-list/$i/time") as Int? ?: continue
++                        add(IndexedSegment(name = title, start = time.toFloat(), index = 0))
++                    }
++                }.sortedBy { it.start }
++            } ?: return@launch
++            if (!activity.canHandleNativeCallbacks() || currentVideo.value !== video || currentEpisode.value?.id != episode) return@launch
++            updateChapters(chapters)
++            onLoaded()
+         }
+-        updateChapters(chapters.sortedBy { it.start })
+     }
+ 
+     fun updateChapters(chapters: List<IndexedSegment>) {
+@@ -518,9 +508,9 @@ class PlayerViewModel @JvmOverloads constructor(
+             ?: return
+         val name = if (isContentUri) uri.getFileName(activity) else null
+         if (name == null) {
+-            MPVLib.command(arrayOf("audio-add", path, "cached"))
++            activity.submitNative { MPVLib.command(arrayOf("audio-add", path, "cached")) }
+         } else {
+-            MPVLib.command(arrayOf("audio-add", path, "cached", name))
++            activity.submitNative { MPVLib.command(arrayOf("audio-add", path, "cached", name)) }
+         }
+     }
+ 
+@@ -539,9 +529,9 @@ class PlayerViewModel @JvmOverloads constructor(
+             ?: return
+         val name = if (isContentUri) uri.getFileName(activity) else null
+         if (name == null) {
+-            MPVLib.command(arrayOf("sub-add", path, "cached"))
++            activity.submitNative { MPVLib.command(arrayOf("sub-add", path, "cached")) }
+         } else {
+-            MPVLib.command(arrayOf("sub-add", path, "cached", name))
++            activity.submitNative { MPVLib.command(arrayOf("sub-add", path, "cached", name)) }
+         }
+     }
+ 
+@@ -657,13 +647,18 @@ class PlayerViewModel @JvmOverloads constructor(
+         _paused.update { true }
+     }
+ 
++    // Native notifications report state; they must not issue a second native pause/resume.
++    internal fun applyNativePauseState(value: Boolean) {
++        _paused.update { value }
++    }
++
+     fun pause() {
+         if (!activity.playerReady) {
+             _paused.update { true }
+             return
+         }
+         activity.player.paused = true
+-        _paused.update { true }
++        _paused.update { activity.player.paused ?: true }
+         runCatching {
+             activity.setPictureInPictureParams(activity.createPipParams())
+         }
+@@ -675,7 +670,7 @@ class PlayerViewModel @JvmOverloads constructor(
+             return
+         }
+         activity.player.paused = false
+-        _paused.update { false }
++        _paused.update { activity.player.paused ?: true }
+     }
+ 
+     private val showStatusBar = playerPreferences.showSystemStatusBar().get()
+@@ -757,12 +752,12 @@ class PlayerViewModel @JvmOverloads constructor(
+     }
+ 
+     fun seekBy(offset: Int, precise: Boolean = false) {
+-        MPVLib.command(arrayOf("seek", offset.toString(), if (precise) "relative+exact" else "relative"))
++        activity.submitNative { MPVLib.command(arrayOf("seek", offset.toString(), if (precise) "relative+exact" else "relative")) }
+     }
+ 
+     fun seekTo(position: Int, precise: Boolean = true) {
+         if (position !in 0..(activity.player.duration ?: 0)) return
+-        MPVLib.command(arrayOf("seek", position.toString(), if (precise) "absolute" else "absolute+keyframes"))
++        activity.submitNative { MPVLib.command(arrayOf("seek", position.toString(), if (precise) "absolute" else "absolute+keyframes")) }
+     }
+ 
+     fun changeBrightnessTo(
+@@ -780,7 +775,7 @@ class PlayerViewModel @JvmOverloads constructor(
+ 
+     val maxVolume = activity.audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+     fun changeVolumeBy(change: Int) {
+-        val mpvVolume = MPVLib.getPropertyInt("volume")
++        val mpvVolume = currentMPVVolume.value
+         if (volumeBoostCap > 0 && currentVolume.value == maxVolume) {
+             if (mpvVolume == 100 && change < 0) changeVolumeTo(currentVolume.value + change)
+             val finalMPVVolume = (mpvVolume + change).coerceAtLeast(100)
+@@ -803,7 +798,7 @@ class PlayerViewModel @JvmOverloads constructor(
+     }
+ 
+     fun changeMPVVolumeTo(volume: Int) {
+-        MPVLib.setPropertyInt("volume", volume)
++        activity.submitNative { MPVLib.setPropertyInt("volume", volume) }
+     }
+ 
+     fun setMPVVolume(volume: Int) {
+@@ -836,7 +831,7 @@ class PlayerViewModel @JvmOverloads constructor(
+ 
+             VideoAspect.Fit -> {
+                 pan = 0.0
+-                MPVLib.setPropertyDouble("panscan", 0.0)
++                activity.submitNative { MPVLib.setPropertyDouble("panscan", 0.0) }
+             }
+ 
+             VideoAspect.Stretch -> {
+@@ -846,8 +841,8 @@ class PlayerViewModel @JvmOverloads constructor(
+                 pan = 0.0
+             }
+         }
+-        MPVLib.setPropertyDouble("panscan", pan)
+-        MPVLib.setPropertyDouble("video-aspect-override", ratio)
++        activity.submitNative { MPVLib.setPropertyDouble("panscan", pan) }
++        activity.submitNative { MPVLib.setPropertyDouble("video-aspect-override", ratio) }
+         playerPreferences.aspectState().set(aspect)
+         playerUpdate.update { PlayerUpdates.AspectRatio }
+     }
+@@ -924,7 +919,7 @@ class PlayerViewModel @JvmOverloads constructor(
+                         step = step.toInt(),
+                         nameFormat = nameFormat,
+                         title = title,
+-                        onChange = { MPVLib.setPropertyInt(pickerProperty, it) },
++                        onChange = { activity.submitNative { MPVLib.setPropertyInt(pickerProperty, it) } },
+                         onDismissRequest = { showDialog(Dialogs.None) },
+                     ),
+                 )
+@@ -973,7 +968,7 @@ class PlayerViewModel @JvmOverloads constructor(
+             }
+         }
+ 
+-        MPVLib.setPropertyString(property, "")
++        activity.submitNative { MPVLib.setPropertyString(property, "") }
+     }
+ 
+     private operator fun <T> List<T>.component6(): T = get(5)
+@@ -1073,7 +1068,7 @@ class PlayerViewModel @JvmOverloads constructor(
+                 pauseUnpause()
+             }
+             SingleActionGesture.Custom -> {
+-                MPVLib.command(arrayOf("keypress", CustomKeyCodes.DoubleTapLeft.keyCode))
++                activity.submitNative { MPVLib.command(arrayOf("keypress", CustomKeyCodes.DoubleTapLeft.keyCode)) }
+             }
+             SingleActionGesture.None -> {}
+             SingleActionGesture.Switch -> changeEpisode(true)
+@@ -1086,7 +1081,7 @@ class PlayerViewModel @JvmOverloads constructor(
+                 pauseUnpause()
+             }
+             SingleActionGesture.Custom -> {
+-                MPVLib.command(arrayOf("keypress", CustomKeyCodes.DoubleTapCenter.keyCode))
++                activity.submitNative { MPVLib.command(arrayOf("keypress", CustomKeyCodes.DoubleTapCenter.keyCode)) }
+             }
+             SingleActionGesture.Seek -> {}
+             SingleActionGesture.None -> {}
+@@ -1103,7 +1098,7 @@ class PlayerViewModel @JvmOverloads constructor(
+                 pauseUnpause()
+             }
+             SingleActionGesture.Custom -> {
+-                MPVLib.command(arrayOf("keypress", CustomKeyCodes.DoubleTapRight.keyCode))
++                activity.submitNative { MPVLib.command(arrayOf("keypress", CustomKeyCodes.DoubleTapRight.keyCode)) }
+             }
+             SingleActionGesture.None -> {}
+             SingleActionGesture.Switch -> changeEpisode(false)
+@@ -1301,9 +1296,12 @@ class PlayerViewModel @JvmOverloads constructor(
+                 val categories = getAnimeCategories.await(anime.id).joinToString { it.name }
+                 withUIContext {
+                     if (activity.canHandleNativeCallbacks()) {
+-                        MPVLib.setPropertyString("user-data/current-anime/anime-title", anime.title)
+-                        MPVLib.setPropertyInt("user-data/current-anime/intro-length", getAnimeSkipIntroLength())
+-                        MPVLib.setPropertyString("user-data/current-anime/category", categories)
++                        val introLength = getAnimeSkipIntroLength()
++                        activity.submitNative {
++                            MPVLib.setPropertyString("user-data/current-anime/anime-title", anime.title)
++                            MPVLib.setPropertyInt("user-data/current-anime/intro-length", introLength)
++                            MPVLib.setPropertyString("user-data/current-anime/category", categories)
++                        }
+                     }
+                 }
+ 
+@@ -1349,13 +1347,13 @@ class PlayerViewModel @JvmOverloads constructor(
+         _isEpisodeOnline.update { _ -> isEpisodeOnline() == true }
+         withUIContext {
+             if (activity.canHandleNativeCallbacks()) {
+-                MPVLib.setPropertyDouble("user-data/current-anime/episode-number", episode.episode_number.toDouble())
++                activity.submitNative { MPVLib.setPropertyDouble("user-data/current-anime/episode-number", episode.episode_number.toDouble()) }
+             }
+         }
+     }
+ 
+-    private fun initEpisodeList(anime: Anime): List<Episode> {
+-        val episodes = runBlocking { getEpisodesByAnimeId.await(anime.id) }
++    private suspend fun initEpisodeList(anime: Anime): List<Episode> {
++        val episodes = getEpisodesByAnimeId.await(anime.id)
+ 
+         return episodes
+             .sortedWith(getEpisodeSort(anime, sortDescending = false))
+@@ -1370,9 +1368,8 @@ class PlayerViewModel @JvmOverloads constructor(
+     }
+ 
+     private var hasTrackers: Boolean = false
+-    private val checkTrackers: (Anime) -> Unit = { anime ->
+-        val tracks = runBlocking { getTracks.await(anime.id) }
+-        hasTrackers = tracks.isNotEmpty()
++    private suspend fun checkTrackers(anime: Anime) {
++        hasTrackers = getTracks.await(anime.id).isNotEmpty()
+     }
+ 
+     private var getHosterVideoLinksJob: Job? = null
+@@ -1864,10 +1861,13 @@ class PlayerViewModel @JvmOverloads constructor(
+         val filename = cachePath + "/${System.currentTimeMillis()}_mpv_screenshot_tmp.png"
+         val subtitleFlag = if (showSubtitles) "subtitles" else "video"
+ 
+-        MPVLib.command(arrayOf("screenshot-to-file", filename, subtitleFlag))
++        val completed = activity.nativeBackgroundCall {
++            MPVLib.command(arrayOf("screenshot-to-file", filename, subtitleFlag))
++            true
++        }
++        if (completed != true) return null
+         val tempFile = File(filename).takeIf { it.exists() } ?: return null
+         val newFile = File("$cachePath/mpv_screenshot.png")
+-
+         newFile.delete()
+         tempFile.renameTo(newFile)
+         return newFile.takeIf { it.exists() }?.inputStream()
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/GestureHandler.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/GestureHandler.kt
+index 3a567eb..e69edd3 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/GestureHandler.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/GestureHandler.kt
+@@ -64,7 +64,6 @@ import eu.kanade.tachiyomi.ui.player.controls.components.DoubleTapSeekTriangles
+ import eu.kanade.tachiyomi.ui.player.settings.AudioPreferences
+ import eu.kanade.tachiyomi.ui.player.settings.GesturePreferences
+ import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
+-import `is`.xyz.mpv.MPVLib
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.update
+ import tachiyomi.i18n.aniyomi.AYMR
+@@ -162,7 +161,7 @@ fun GestureHandler(
+                         tryAwaitRelease()
+                         if (isLongPressing) {
+                             isLongPressing = false
+-                            MPVLib.setPropertyDouble("speed", originalSpeed.toDouble())
++                            viewModel.setPlaybackSpeed(originalSpeed.toDouble())
+                             viewModel.playerUpdate.update { PlayerUpdates.None }
+                         }
+                         interactionSource.emit(PressInteraction.Release(press))
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/PlayerControls.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/PlayerControls.kt
+index 99fe529..840b63f 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/PlayerControls.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/player/controls/PlayerControls.kt
+@@ -79,7 +79,6 @@ import eu.kanade.tachiyomi.ui.player.settings.AudioPreferences
+ import eu.kanade.tachiyomi.ui.player.settings.GesturePreferences
+ import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
+ import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
+-import `is`.xyz.mpv.MPVLib
+ import kotlinx.collections.immutable.toImmutableList
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.update
+@@ -551,7 +550,7 @@ fun PlayerControls(
+                         onLockControls = viewModel::lockControls,
+                         onCycleRotation = viewModel::cycleScreenRotations,
+                         onPlaybackSpeedChange = {
+-                            MPVLib.setPropertyDouble("speed", it.toDouble())
++                            viewModel.setPlaybackSpeed(it.toDouble())
+                         },
+                         onOpenSheet = viewModel::showSheet,
+                     )
+@@ -619,7 +618,7 @@ fun PlayerControls(
+             decoder = decoder,
+             onUpdateDecoder = viewModel::updateDecoder,
+             speed = speed,
+-            onSpeedChange = { MPVLib.setPropertyDouble("speed", it.toFixed(2).toDouble()) },
++            onSpeedChange = { viewModel.setPlaybackSpeed(it.toFixed(2).toDouble()) },
+             sleepTimerTimeRemaining = sleepTimerTimeRemaining,
+             onStartSleepTimer = viewModel::startTimer,
+             buttons = customButtons.getButtons().toImmutableList(),
+diff --git a/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlaybackSnapshotTest.kt b/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlaybackSnapshotTest.kt
+new file mode 100644
+index 0000000..edacb69
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/tachiyomi/ui/player/PlaybackSnapshotTest.kt
+@@ -0,0 +1,30 @@
++package eu.kanade.tachiyomi.ui.player
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Test
++
++class PlaybackSnapshotTest {
++    @Test
++    fun emptySnapshotIsSafeBeforeFirstNativeEvent() {
++        val state = PlaybackSnapshot()
++        assertEquals(true, state.paused)
++        assertNull(state.duration)
++        assertNull(state.outputAspect())
++    }
++
++    @Test
++    fun videoRotationUsesObservedDimensionsWithoutNativeRead() {
++        val landscape = PlaybackSnapshot(aspect = 16.0 / 9.0)
++        assertEquals(16.0 / 9.0, landscape.outputAspect())
++        assertEquals(9.0 / 16.0, landscape.copy(rotation = 90).outputAspect())
++        assertEquals(9.0 / 16.0, landscape.copy(rotation = 270).outputAspect())
++    }
++
++    @Test
++    fun invalidAspectIsNeverSentToPictureInPicture() {
++        assertNull(PlaybackSnapshot(aspect = 0.0).outputAspect())
++        assertNull(PlaybackSnapshot(aspect = Double.NaN).outputAspect())
++        assertNull(PlaybackSnapshot(aspect = Double.POSITIVE_INFINITY).outputAspect())
++    }
++}
