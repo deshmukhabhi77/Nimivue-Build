@@ -1,0 +1,66 @@
+{
+  "app/src/main/java/eu/kanade/presentation/browse/BaseBrowseItem.kt": {
+    "after": "a6105dec8ac4d4ca1fc5a3bfd1e8622353bcc456cc8c81b5f5db69db88c70a8c",
+    "before": "2b1338fa1d21886da5a546a9fc99653bae60d73cbc85f78bf2ec2379690055fb"
+  },
+  "app/src/main/java/eu/kanade/presentation/browse/ExtensionInstallStatus.kt": {
+    "after": "b92d0f663bdb32e7a3b84b091816c280b5421f3959fb727699d92045fd99e0db",
+    "before": null
+  },
+  "app/src/main/java/eu/kanade/presentation/browse/GlobalSearchResultItems.kt": {
+    "after": "7a8a4ba56d7d366447ebba24979ea33105b635ddf2d58720216b816d738907e0",
+    "before": "58ef1564c85fcb5d945f203f00e307e3c0f5ed7f81312cbb5b67bec0c1d8de49"
+  },
+  "app/src/main/java/eu/kanade/presentation/browse/GlobalSerachCard.kt": {
+    "after": "c2274a255e0b4558a1f83354086386caa64398f6b685898b795c15e188b036ae",
+    "before": "8b0f5c5c1c4cd2537f3ed4b72f5233cecea7783f4f435bc0cd29b6a054af4e8f"
+  },
+  "app/src/main/java/eu/kanade/presentation/browse/anime/AnimeExtensionsScreen.kt": {
+    "after": "8e9572b9ca6be9f2efa4de9d720ee49ea60dc2e6b1fd81b3253e4f4a71a8fd76",
+    "before": "f5e8dd66cfed7ff8647f9af64877e460da792d7cedcec59744a6b24bfadc58f8"
+  },
+  "app/src/main/java/eu/kanade/presentation/browse/anime/components/GlobalAnimeSearchCardRow.kt": {
+    "after": "1027368887a6bf25f2ba69e81709cd3f4a1ca8bce8feb0ef8b9208fc4352eab1",
+    "before": "7d36443aa21b333a7f5f0e6f18668c419c2d637faf3d49bb028699cfc5e4134a"
+  },
+  "app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt": {
+    "after": "2e325c85f44ec9c3aa1097f229c082b3aa0b43f966b67e018ee1020a3775fd49",
+    "before": "2bc1f3c68cbc58def85531378133f6357656b1434f24f28930810f8bf9bdcf0d"
+  },
+  "app/src/main/java/eu/kanade/presentation/browse/manga/components/GlobalMangaSearchCardRow.kt": {
+    "after": "853a22e1ae536945d5a3d03d7da8109b0c37e53a2b59f81c31c6a7f1f792cee3",
+    "before": "59b2b7ce58dce83ef2c18edebb6d4188908ad5e967554ab21d42c3fdb51ac67c"
+  },
+  "app/src/main/java/eu/kanade/presentation/library/components/CommonEntryItem.kt": {
+    "after": "4e4b629ca2d739d15ac3e4860086a35ffc2592822505fc4e7167015a2b3ab610",
+    "before": "8b0075e889d95aa063dc058226d1c6c23ff329b3568a497d5515a9226db02310"
+  },
+  "app/src/main/java/eu/kanade/presentation/library/components/LibraryTabs.kt": {
+    "after": "f723f1706be5e36492d625d363cbbcf8e6b983c7a0204cb23b8f9f82a01d7b47",
+    "before": "e468f187047fa69f6b7e4fc80fa59572fd89fe9994902e5e90403d2ee8c3fa58"
+  },
+  "app/src/main/java/eu/kanade/presentation/more/MoreScreen.kt": {
+    "after": "e96c85728d6439dba028fed081f2428f8d52b4022dd577e010c8c25e18a65d55",
+    "before": "543cb241384b70a761662baf6aec1ca9a6bf27077463005faf54f09a21cfcfae"
+  },
+  "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt": {
+    "after": "4d5c946014e0b339c280c3f81dc184dbedf57f61788e07546d83bab869cd9015",
+    "before": "125bf2109ee21a7311109d505027b4d12486041e06f6e42b87bdf5095746ef8c"
+  },
+  "app/src/main/java/eu/kanade/presentation/nimivue/NimivueUiGeometry.kt": {
+    "after": "2a6aaef613c2b3498779334e18cbd3a34cd990730bc524b4be45d64baf116fd8",
+    "before": null
+  },
+  "app/src/main/java/eu/kanade/tachiyomi/ui/home/HomeScreen.kt": {
+    "after": "06eeb153551953457c0423faf9a9c34cc877f60555df11757a150936728c240a",
+    "before": "8d73a15a9c45313b52823940935319db31d5d2f862732a97fc9cc046d2d7bde1"
+  },
+  "app/src/main/res/values/nimivue_20_design.xml": {
+    "after": "aa5d84ab21319156154d3e5c54fa0e1c6d55a9295ab7f95b25782a9dec6e1dd6",
+    "before": "48385d30d8329b5fd2af88bf18773d2300c5feedbb1d72db4ad80f426e8c67e3"
+  },
+  "app/src/test/java/eu/kanade/presentation/nimivue/NimivueUiGeometryTest.kt": {
+    "after": "8dc5c79ffc7c0b9f76532ec990a45ce4881a08cf91961902552ec2df77e60a95",
+    "before": null
+  }
+}

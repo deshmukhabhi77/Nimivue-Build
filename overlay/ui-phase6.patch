@@ -1,0 +1,1176 @@
+diff --git a/app/src/main/java/eu/kanade/presentation/browse/BaseBrowseItem.kt b/app/src/main/java/eu/kanade/presentation/browse/BaseBrowseItem.kt
+index 34c30cf..050fafc 100644
+--- a/app/src/main/java/eu/kanade/presentation/browse/BaseBrowseItem.kt
++++ b/app/src/main/java/eu/kanade/presentation/browse/BaseBrowseItem.kt
+@@ -3,9 +3,12 @@
+ package eu.kanade.presentation.browse
+ 
+ import androidx.compose.foundation.background
++import androidx.compose.foundation.border
+ import androidx.compose.foundation.combinedClickable
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.RowScope
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.runtime.Composable
+@@ -26,9 +29,12 @@ fun BaseBrowseItem(
+ ) {
+     Row(
+         modifier = modifier
+-            .padding(horizontal = 10.dp, vertical = 3.dp)
++            .padding(horizontal = 12.dp, vertical = 4.dp)
++            .fillMaxWidth()
++            .heightIn(min = 64.dp)
+             .clip(MaterialTheme.shapes.large)
+             .background(MaterialTheme.colorScheme.surfaceContainerLow)
++            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
+             .combinedClickable(
+                 onClick = onClickItem,
+                 onLongClick = onLongClickItem,
+diff --git a/app/src/main/java/eu/kanade/presentation/browse/ExtensionInstallStatus.kt b/app/src/main/java/eu/kanade/presentation/browse/ExtensionInstallStatus.kt
+new file mode 100644
+index 0000000..2097221
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/presentation/browse/ExtensionInstallStatus.kt
+@@ -0,0 +1,31 @@
++package eu.kanade.presentation.browse
++
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.semantics.LiveRegionMode
++import androidx.compose.ui.semantics.liveRegion
++import androidx.compose.ui.semantics.semantics
++import eu.kanade.tachiyomi.R
++import eu.kanade.tachiyomi.extension.InstallStep
++import tachiyomi.i18n.MR
++import tachiyomi.presentation.core.i18n.stringResource
++import androidx.compose.ui.res.stringResource as androidStringResource
++
++@Composable
++internal fun ExtensionInstallStatus(step: InstallStep) {
++    val status = when (step) {
++        InstallStep.Pending -> stringResource(MR.strings.ext_pending)
++        InstallStep.Downloading -> stringResource(MR.strings.ext_downloading)
++        InstallStep.Installing -> stringResource(MR.strings.ext_installing)
++        InstallStep.Error -> androidStringResource(R.string.nimivue_extension_install_failed)
++        InstallStep.Idle, InstallStep.Installed -> return
++    }
++    Text(
++        text = status,
++        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
++        style = MaterialTheme.typography.labelMedium,
++        color = if (step == InstallStep.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
++    )
++}
+diff --git a/app/src/main/java/eu/kanade/presentation/browse/GlobalSearchResultItems.kt b/app/src/main/java/eu/kanade/presentation/browse/GlobalSearchResultItems.kt
+index afda549..b7eeda0 100644
+--- a/app/src/main/java/eu/kanade/presentation/browse/GlobalSearchResultItems.kt
++++ b/app/src/main/java/eu/kanade/presentation/browse/GlobalSearchResultItems.kt
+@@ -1,5 +1,6 @@
+ package eu.kanade.presentation.browse
+ 
++import androidx.compose.foundation.BorderStroke
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.material.icons.Icons
+@@ -15,13 +17,15 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+ import androidx.compose.material.icons.outlined.Error
+ import androidx.compose.material3.CircularProgressIndicator
+ import androidx.compose.material3.Icon
+-import androidx.compose.material3.IconButton
+ import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.text.style.TextAlign
++import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import tachiyomi.i18n.MR
+ import tachiyomi.presentation.core.components.material.padding
+@@ -35,30 +39,43 @@ fun GlobalSearchResultItem(
+     modifier: Modifier = Modifier,
+     content: @Composable () -> Unit,
+ ) {
+-    Column(modifier = modifier) {
+-        Row(
+-            modifier = Modifier
+-                .padding(
+-                    start = MaterialTheme.padding.medium,
+-                    end = MaterialTheme.padding.extraSmall,
+-                )
+-                .fillMaxWidth()
+-                .clickable(onClick = onClick),
+-            horizontalArrangement = Arrangement.SpaceBetween,
+-            verticalAlignment = Alignment.CenterVertically,
+-        ) {
+-            Column {
+-                Text(
+-                    text = title,
+-                    style = MaterialTheme.typography.titleMedium,
++    Surface(
++        modifier = modifier.padding(horizontal = 10.dp, vertical = 4.dp).fillMaxWidth(),
++        shape = MaterialTheme.shapes.large,
++        color = MaterialTheme.colorScheme.surfaceContainerLow,
++        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
++    ) {
++        Column {
++            Row(
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .heightIn(min = 56.dp)
++                    .clickable(role = Role.Button, onClick = onClick)
++                    .padding(horizontal = 16.dp, vertical = 10.dp),
++                horizontalArrangement = Arrangement.spacedBy(12.dp),
++                verticalAlignment = Alignment.CenterVertically,
++            ) {
++                Column(modifier = Modifier.weight(1f)) {
++                    Text(
++                        text = title,
++                        style = MaterialTheme.typography.titleMedium,
++                        maxLines = 2,
++                        overflow = TextOverflow.Ellipsis,
++                    )
++                    Text(
++                        text = subtitle,
++                        style = MaterialTheme.typography.bodySmall,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    )
++                }
++                Icon(
++                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
++                    contentDescription = null,
++                    tint = MaterialTheme.colorScheme.primary,
+                 )
+-                Text(text = subtitle)
+-            }
+-            IconButton(onClick = onClick) {
+-                Icon(imageVector = Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null)
+             }
++            content()
+         }
+-        content()
+     }
+ }
+ 
+@@ -71,7 +88,7 @@ fun GlobalSearchLoadingResultItem() {
+     ) {
+         CircularProgressIndicator(
+             modifier = Modifier
+-                .size(16.dp)
++                .size(22.dp)
+                 .align(Alignment.Center),
+             strokeWidth = 2.dp,
+         )
+@@ -90,11 +107,17 @@ fun GlobalSearchErrorResultItem(message: String?) {
+         horizontalAlignment = Alignment.CenterHorizontally,
+         verticalArrangement = Arrangement.Center,
+     ) {
+-        Icon(imageVector = Icons.Outlined.Error, contentDescription = null)
++        Icon(
++            imageVector = Icons.Outlined.Error,
++            contentDescription = null,
++            tint = MaterialTheme.colorScheme.error,
++        )
+         Spacer(Modifier.height(4.dp))
+         Text(
+             text = message ?: stringResource(MR.strings.unknown_error),
+             textAlign = TextAlign.Center,
++            style = MaterialTheme.typography.bodyMedium,
++            color = MaterialTheme.colorScheme.onSurfaceVariant,
+         )
+     }
+ }
+diff --git a/app/src/main/java/eu/kanade/presentation/browse/GlobalSerachCard.kt b/app/src/main/java/eu/kanade/presentation/browse/GlobalSerachCard.kt
+index 1c47108..78743e4 100644
+--- a/app/src/main/java/eu/kanade/presentation/browse/GlobalSerachCard.kt
++++ b/app/src/main/java/eu/kanade/presentation/browse/GlobalSerachCard.kt
+@@ -4,9 +4,12 @@ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.width
+ import androidx.compose.runtime.Composable
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalConfiguration
++import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.unit.dp
+ import eu.kanade.presentation.library.components.CommonEntryItemDefaults
+ import eu.kanade.presentation.library.components.EntryComfortableGridItem
++import eu.kanade.presentation.nimivue.NimivueUiGeometry
+ import tachiyomi.domain.entries.EntryCover
+ 
+ @Composable
+@@ -17,7 +20,11 @@ fun GlobalSearchCard(
+     onClick: () -> Unit,
+     onLongClick: () -> Unit,
+ ) {
+-    Box(modifier = Modifier.width(96.dp)) {
++    val width = NimivueUiGeometry.searchCardWidth(
++        LocalConfiguration.current.screenWidthDp.toFloat(),
++        LocalDensity.current.fontScale,
++    )
++    Box(modifier = Modifier.width(width.dp)) {
+         EntryComfortableGridItem(
+             title = title,
+             coverData = cover,
+diff --git a/app/src/main/java/eu/kanade/presentation/browse/anime/AnimeExtensionsScreen.kt b/app/src/main/java/eu/kanade/presentation/browse/anime/AnimeExtensionsScreen.kt
+index fe2f6d1..bc4a314 100644
+--- a/app/src/main/java/eu/kanade/presentation/browse/anime/AnimeExtensionsScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/browse/anime/AnimeExtensionsScreen.kt
+@@ -46,11 +46,11 @@ import androidx.compose.ui.unit.dp
+ import cafe.adriel.voyager.navigator.LocalNavigator
+ import cafe.adriel.voyager.navigator.currentOrThrow
+ import eu.kanade.presentation.browse.BaseBrowseItem
++import eu.kanade.presentation.browse.ExtensionInstallStatus
+ import eu.kanade.presentation.browse.anime.components.AnimeExtensionIcon
+ import eu.kanade.presentation.browse.manga.ExtensionHeader
+ import eu.kanade.presentation.browse.manga.ExtensionTrustDialog
+ import eu.kanade.presentation.components.WarningBanner
+-import eu.kanade.presentation.entries.components.DotSeparatorNoSpaceText
+ import eu.kanade.presentation.more.settings.screen.browse.AnimeExtensionStoresScreen
+ import eu.kanade.presentation.util.animateItemFastScroll
+ import eu.kanade.presentation.util.rememberRequestPackageInstallsPermissionState
+@@ -375,7 +375,7 @@ private fun AnimeExtensionItemContent(
+         Text(
+             text = text,
+             inlineContent = inlineContent,
+-            maxLines = 1,
++            maxLines = 2,
+             overflow = TextOverflow.Ellipsis,
+             style = MaterialTheme.typography.bodyMedium,
+         )
+@@ -414,20 +414,9 @@ private fun AnimeExtensionItemContent(
+                         overflow = TextOverflow.Ellipsis,
+                     )
+                 }
+-
+-                if (!installStep.isCompleted()) {
+-                    DotSeparatorNoSpaceText()
+-                    Text(
+-                        text = when (installStep) {
+-                            InstallStep.Pending -> stringResource(MR.strings.ext_pending)
+-                            InstallStep.Downloading -> stringResource(MR.strings.ext_downloading)
+-                            InstallStep.Installing -> stringResource(MR.strings.ext_installing)
+-                            else -> error("Must not show non-install process text")
+-                        },
+-                    )
+-                }
+             }
+         }
++        ExtensionInstallStatus(installStep)
+     }
+ }
+ 
+diff --git a/app/src/main/java/eu/kanade/presentation/browse/anime/components/GlobalAnimeSearchCardRow.kt b/app/src/main/java/eu/kanade/presentation/browse/anime/components/GlobalAnimeSearchCardRow.kt
+index 72d14b5..da17d25 100644
+--- a/app/src/main/java/eu/kanade/presentation/browse/anime/components/GlobalAnimeSearchCardRow.kt
++++ b/app/src/main/java/eu/kanade/presentation/browse/anime/components/GlobalAnimeSearchCardRow.kt
+@@ -13,10 +13,13 @@ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.State
+ import androidx.compose.runtime.getValue
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalConfiguration
++import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.unit.dp
+ import eu.kanade.presentation.browse.InLibraryBadge
+ import eu.kanade.presentation.library.components.CommonEntryItemDefaults
+ import eu.kanade.presentation.library.components.EntryComfortableGridItem
++import eu.kanade.presentation.nimivue.NimivueUiGeometry
+ import tachiyomi.domain.entries.anime.model.Anime
+ import tachiyomi.domain.entries.anime.model.AnimeCover
+ import tachiyomi.domain.entries.anime.model.asAnimeCover
+@@ -38,7 +41,7 @@ fun GlobalAnimeSearchCardRow(
+ 
+     LazyRow(
+         contentPadding = PaddingValues(MaterialTheme.padding.small),
+-        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
++        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+     ) {
+         items(titles) {
+             val title by getAnime(it)
+@@ -61,7 +64,11 @@ private fun AnimeItem(
+     onClick: () -> Unit,
+     onLongClick: () -> Unit,
+ ) {
+-    Box(modifier = Modifier.width(96.dp)) {
++    val width = NimivueUiGeometry.searchCardWidth(
++        LocalConfiguration.current.screenWidthDp.toFloat(),
++        LocalDensity.current.fontScale,
++    )
++    Box(modifier = Modifier.width(width.dp)) {
+         EntryComfortableGridItem(
+             title = title,
+             titleMaxLines = 3,
+@@ -80,6 +87,8 @@ private fun AnimeItem(
+ private fun EmptyResultItem() {
+     Text(
+         text = stringResource(MR.strings.no_results_found),
++        style = MaterialTheme.typography.bodyMedium,
++        color = MaterialTheme.colorScheme.onSurfaceVariant,
+         modifier = Modifier
+             .padding(
+                 horizontal = MaterialTheme.padding.medium,
+diff --git a/app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt b/app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt
+index ac72b75..f339e25 100644
+--- a/app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/browse/manga/MangaExtensionsScreen.kt
+@@ -46,9 +46,9 @@ import cafe.adriel.voyager.navigator.LocalNavigator
+ import cafe.adriel.voyager.navigator.currentOrThrow
+ import dev.icerock.moko.resources.StringResource
+ import eu.kanade.presentation.browse.BaseBrowseItem
++import eu.kanade.presentation.browse.ExtensionInstallStatus
+ import eu.kanade.presentation.browse.manga.components.MangaExtensionIcon
+ import eu.kanade.presentation.components.WarningBanner
+-import eu.kanade.presentation.entries.components.DotSeparatorNoSpaceText
+ import eu.kanade.presentation.more.settings.screen.browse.MangaExtensionReposScreen
+ import eu.kanade.presentation.util.animateItemFastScroll
+ import eu.kanade.presentation.util.rememberRequestPackageInstallsPermissionState
+@@ -348,7 +348,7 @@ private fun ExtensionItemContent(
+     ) {
+         Text(
+             text = extension.name,
+-            maxLines = 1,
++            maxLines = 2,
+             overflow = TextOverflow.Ellipsis,
+             style = MaterialTheme.typography.bodyMedium,
+         )
+@@ -387,20 +387,9 @@ private fun ExtensionItemContent(
+                         overflow = TextOverflow.Ellipsis,
+                     )
+                 }
+-
+-                if (!installStep.isCompleted()) {
+-                    DotSeparatorNoSpaceText()
+-                    Text(
+-                        text = when (installStep) {
+-                            InstallStep.Pending -> stringResource(MR.strings.ext_pending)
+-                            InstallStep.Downloading -> stringResource(MR.strings.ext_downloading)
+-                            InstallStep.Installing -> stringResource(MR.strings.ext_installing)
+-                            else -> error("Must not show non-install process text")
+-                        },
+-                    )
+-                }
+             }
+         }
++        ExtensionInstallStatus(installStep)
+     }
+ }
+ 
+diff --git a/app/src/main/java/eu/kanade/presentation/browse/manga/components/GlobalMangaSearchCardRow.kt b/app/src/main/java/eu/kanade/presentation/browse/manga/components/GlobalMangaSearchCardRow.kt
+index 0739252..b62e00a 100644
+--- a/app/src/main/java/eu/kanade/presentation/browse/manga/components/GlobalMangaSearchCardRow.kt
++++ b/app/src/main/java/eu/kanade/presentation/browse/manga/components/GlobalMangaSearchCardRow.kt
+@@ -13,10 +13,13 @@ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.State
+ import androidx.compose.runtime.getValue
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalConfiguration
++import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.unit.dp
+ import eu.kanade.presentation.browse.InLibraryBadge
+ import eu.kanade.presentation.library.components.CommonEntryItemDefaults
+ import eu.kanade.presentation.library.components.EntryComfortableGridItem
++import eu.kanade.presentation.nimivue.NimivueUiGeometry
+ import tachiyomi.domain.entries.manga.model.Manga
+ import tachiyomi.domain.entries.manga.model.MangaCover
+ import tachiyomi.domain.entries.manga.model.asMangaCover
+@@ -38,7 +41,7 @@ fun GlobalMangaSearchCardRow(
+ 
+     LazyRow(
+         contentPadding = PaddingValues(MaterialTheme.padding.small),
+-        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
++        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+     ) {
+         items(titles) {
+             val title by getManga(it)
+@@ -61,7 +64,11 @@ private fun MangaItem(
+     onClick: () -> Unit,
+     onLongClick: () -> Unit,
+ ) {
+-    Box(modifier = Modifier.width(96.dp)) {
++    val width = NimivueUiGeometry.searchCardWidth(
++        LocalConfiguration.current.screenWidthDp.toFloat(),
++        LocalDensity.current.fontScale,
++    )
++    Box(modifier = Modifier.width(width.dp)) {
+         EntryComfortableGridItem(
+             title = title,
+             titleMaxLines = 3,
+@@ -80,6 +87,8 @@ private fun MangaItem(
+ private fun EmptyResultItem() {
+     Text(
+         text = stringResource(MR.strings.no_results_found),
++        style = MaterialTheme.typography.bodyMedium,
++        color = MaterialTheme.colorScheme.onSurfaceVariant,
+         modifier = Modifier
+             .padding(
+                 horizontal = MaterialTheme.padding.medium,
+diff --git a/app/src/main/java/eu/kanade/presentation/library/components/CommonEntryItem.kt b/app/src/main/java/eu/kanade/presentation/library/components/CommonEntryItem.kt
+index 259d125..3c69470 100644
+--- a/app/src/main/java/eu/kanade/presentation/library/components/CommonEntryItem.kt
++++ b/app/src/main/java/eu/kanade/presentation/library/components/CommonEntryItem.kt
+@@ -3,6 +3,7 @@
+ package eu.kanade.presentation.library.components
+ 
+ import androidx.compose.foundation.background
++import androidx.compose.foundation.border
+ import androidx.compose.foundation.combinedClickable
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.BoxScope
+@@ -31,11 +32,12 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.alpha
+ import androidx.compose.ui.draw.clip
+-import androidx.compose.ui.draw.drawBehind
+ import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.Shadow
+ import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.semantics.selected
++import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.TextStyle
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextOverflow
+@@ -50,7 +52,7 @@ import tachiyomi.presentation.core.util.selectedBackground
+ import tachiyomi.domain.entries.EntryCover as EntryCoverModel
+ 
+ object CommonEntryItemDefaults {
+-    val GridHorizontalSpacer = 6.dp
++    val GridHorizontalSpacer = 8.dp
+     val GridVerticalSpacer = 8.dp
+ 
+     @Suppress("ConstPropertyName")
+@@ -281,9 +283,9 @@ private fun GridItemTitle(
+     Text(
+         modifier = modifier,
+         text = title,
+-        fontSize = 13.sp,
++        fontSize = 14.sp,
+         fontWeight = FontWeight.SemiBold,
+-        lineHeight = 18.sp,
++        lineHeight = 20.sp,
+         minLines = minLines,
+         maxLines = maxLines,
+         overflow = TextOverflow.Ellipsis,
+@@ -309,11 +311,20 @@ private fun GridItemSelectable(
+                 onClick = onClick,
+                 onLongClick = onLongClick,
+             )
+-            .selectedOutline(isSelected = isSelected, color = MaterialTheme.colorScheme.secondary)
++            .then(
++                if (isSelected) {
++                    Modifier
++                        .background(MaterialTheme.colorScheme.secondaryContainer)
++                        .border(2.dp, MaterialTheme.colorScheme.secondary, MaterialTheme.shapes.medium)
++                        .semantics { selected = true }
++                } else {
++                    Modifier
++                },
++            )
+             .padding(4.dp),
+     ) {
+         val contentColor = if (isSelected) {
+-            MaterialTheme.colorScheme.onSecondary
++            MaterialTheme.colorScheme.onSecondaryContainer
+         } else {
+             LocalContentColor.current
+         }
+@@ -323,14 +334,6 @@ private fun GridItemSelectable(
+     }
+ }
+ 
+-/**
+- * @see GridItemSelectable
+- */
+-private fun Modifier.selectedOutline(
+-    isSelected: Boolean,
+-    color: Color,
+-) = drawBehind { if (isSelected) drawRect(color = color) }
+-
+ /**
+  * Layout of list item.
+  */
+diff --git a/app/src/main/java/eu/kanade/presentation/library/components/LibraryTabs.kt b/app/src/main/java/eu/kanade/presentation/library/components/LibraryTabs.kt
+index 7344ed0..6d35701 100644
+--- a/app/src/main/java/eu/kanade/presentation/library/components/LibraryTabs.kt
++++ b/app/src/main/java/eu/kanade/presentation/library/components/LibraryTabs.kt
+@@ -21,13 +21,14 @@ internal fun LibraryTabs(
+     getNumberOfItemsForCategory: (Category) -> Int?,
+     onTabItemClick: (Int) -> Unit,
+ ) {
+-    val currentPageIndex = pagerState.currentPage.coerceAtMost(categories.lastIndex)
++    if (categories.isEmpty()) return
++    val currentPageIndex = pagerState.currentPage.coerceIn(0, categories.lastIndex)
+     Column(
+         modifier = Modifier.zIndex(1f),
+     ) {
+         PrimaryScrollableTabRow(
+             selectedTabIndex = currentPageIndex,
+-            edgePadding = 0.dp,
++            edgePadding = 8.dp,
+             // TODO: use default when width is fixed upstream
+             // https://issuetracker.google.com/issues/242879624
+             divider = {},
+@@ -42,7 +43,8 @@ internal fun LibraryTabs(
+                             badgeCount = getNumberOfItemsForCategory(category),
+                         )
+                     },
+-                    unselectedContentColor = MaterialTheme.colorScheme.onSurface,
++                    selectedContentColor = MaterialTheme.colorScheme.primary,
++                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                 )
+             }
+         }
+diff --git a/app/src/main/java/eu/kanade/presentation/more/MoreScreen.kt b/app/src/main/java/eu/kanade/presentation/more/MoreScreen.kt
+index 385655f..9128b02 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/MoreScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/MoreScreen.kt
+@@ -5,6 +5,7 @@ package eu.kanade.presentation.more
+ import androidx.compose.foundation.BorderStroke
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.BoxWithConstraints
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.fillMaxWidth
+@@ -33,9 +34,9 @@ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.vector.ImageVector
+-import androidx.compose.ui.platform.LocalConfiguration
+ import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.platform.LocalUriHandler
+ import androidx.compose.ui.res.painterResource
+@@ -80,128 +81,130 @@ fun MoreScreen(
+ ) {
+     val uriHandler = LocalUriHandler.current
+     val palette = rememberNimivuePalette()
+-    val columns = ControlCenterGeometry.columns(
+-        LocalConfiguration.current.screenWidthDp.toFloat(),
+-        LocalDensity.current.fontScale,
+-    )
+-
+     Scaffold { contentPadding ->
+-        ScrollbarLazyColumn(
+-            modifier = Modifier.padding(contentPadding),
+-        ) {
+-            item {
+-                Column(
+-                    modifier = Modifier
+-                        .fillMaxWidth()
+-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+-                ) {
+-                    Row(
++        BoxWithConstraints(modifier = Modifier.padding(contentPadding).fillMaxWidth()) {
++            val columns = ControlCenterGeometry.columns(maxWidth.value, LocalDensity.current.fontScale)
++            ScrollbarLazyColumn {
++                item {
++                    Column(
+                         modifier = Modifier
+                             .fillMaxWidth()
+-                            .padding(vertical = 4.dp, horizontal = 4.dp),
+-                        verticalAlignment = Alignment.CenterVertically,
+-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
++                            .padding(horizontal = 12.dp, vertical = 8.dp),
++                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                     ) {
+-                        Icon(
+-                            painter = painterResource(R.drawable.ic_launcher_foreground),
+-                            contentDescription = null,
+-                            tint = Color.Unspecified,
+-                            modifier = Modifier.size(36.dp),
+-                        )
+-                        Text(
+-                            text = androidStringResource(R.string.app_name),
+-                            style = MaterialTheme.typography.headlineSmall,
+-                            fontWeight = FontWeight.Bold,
+-                        )
+-                    }
+-
+-                    MoreUpdateCard(onClickUpdates)
++                        Row(
++                            modifier = Modifier
++                                .fillMaxWidth()
++                                .padding(vertical = 4.dp, horizontal = 4.dp),
++                            verticalAlignment = Alignment.CenterVertically,
++                            horizontalArrangement = Arrangement.spacedBy(10.dp),
++                        ) {
++                            Icon(
++                                painter = painterResource(R.drawable.ic_launcher_foreground),
++                                contentDescription = null,
++                                tint = Color.Unspecified,
++                                modifier = Modifier.size(36.dp),
++                            )
++                            Text(
++                                text = androidStringResource(R.string.app_name),
++                                style = MaterialTheme.typography.headlineSmall,
++                                fontWeight = FontWeight.Bold,
++                            )
++                        }
+ 
+-                    Column {
+-                        MoreModeRow(
+-                            title = stringResource(MR.strings.label_downloaded_only),
+-                            subtitle = stringResource(MR.strings.downloaded_only_summary),
+-                            icon = Icons.Outlined.CloudOff,
+-                            checked = downloadedOnly,
+-                            onCheckedChanged = onDownloadedOnlyChange,
+-                        )
+-                        MoreModeRow(
+-                            title = stringResource(MR.strings.pref_incognito_mode),
+-                            subtitle = stringResource(AYMR.strings.pref_incognito_mode_summary),
+-                            icon = ImageVector.vectorResource(R.drawable.ic_glasses_24dp),
+-                            checked = incognitoMode,
+-                            onCheckedChanged = onIncognitoModeChange,
+-                        )
+-                    }
++                        MoreUpdateCard(onClickUpdates)
+ 
+-                    val actions = listOf(
+-                        MoreAction(navStyle.moreTab.options.title, navStyle.moreIcon, onClick = onClickAlt),
+-                        MoreAction(
+-                            stringResource(MR.strings.label_download_queue),
+-                            Icons.Outlined.GetApp,
+-                            subtitle = downloadQueueSubtitle(downloadQueueStateProvider()),
+-                            onClick = onClickDownloadQueue,
+-                        ),
+-                        MoreAction(
+-                            stringResource(AYMR.strings.general_categories),
+-                            Icons.AutoMirrored.Outlined.Label,
+-                            onClick = onClickCategories,
+-                        ),
+-                        MoreAction(
+-                            stringResource(MR.strings.label_stats),
+-                            Icons.Outlined.QueryStats,
+-                            onClick = onClickStats,
+-                        ),
+-                    )
+-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-                        actions.chunked(columns).forEach { row ->
+-                            Row(
+-                                modifier = Modifier.fillMaxWidth(),
+-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+-                            ) {
+-                                row.forEach { action ->
+-                                    MoreActionTile(action, Modifier.weight(1f))
+-                                }
++                        Surface(
++                            shape = MaterialTheme.shapes.large,
++                            color = MaterialTheme.colorScheme.surfaceContainerLow,
++                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
++                        ) {
++                            Column {
++                                MoreModeRow(
++                                    title = stringResource(MR.strings.label_downloaded_only),
++                                    subtitle = stringResource(MR.strings.downloaded_only_summary),
++                                    icon = Icons.Outlined.CloudOff,
++                                    checked = downloadedOnly,
++                                    onCheckedChanged = onDownloadedOnlyChange,
++                                )
++                                MoreModeRow(
++                                    title = stringResource(MR.strings.pref_incognito_mode),
++                                    subtitle = stringResource(AYMR.strings.pref_incognito_mode_summary),
++                                    icon = ImageVector.vectorResource(R.drawable.ic_glasses_24dp),
++                                    checked = incognitoMode,
++                                    onCheckedChanged = onIncognitoModeChange,
++                                )
+                             }
+                         }
+-                    }
+ 
+-                    Column {
+-                        val links = listOf(
+-                            MoreAction(
+-                                stringResource(MR.strings.label_data_storage),
+-                                Icons.Outlined.Storage,
+-                                onClick = onClickDataAndStorage,
+-                            ),
++                        val actions = listOf(
++                            MoreAction(navStyle.moreTab.options.title, navStyle.moreIcon, onClick = onClickAlt),
+                             MoreAction(
+-                                stringResource(MR.strings.label_settings),
+-                                Icons.Outlined.Settings,
+-                                onClick = onClickSettings,
++                                stringResource(MR.strings.label_download_queue),
++                                Icons.Outlined.GetApp,
++                                subtitle = downloadQueueSubtitle(downloadQueueStateProvider()),
++                                onClick = onClickDownloadQueue,
+                             ),
+                             MoreAction(
+-                                stringResource(AYMR.strings.label_player_settings),
+-                                Icons.Outlined.VideoSettings,
+-                                onClick = onClickPlayerSettings,
++                                stringResource(AYMR.strings.general_categories),
++                                Icons.AutoMirrored.Outlined.Label,
++                                onClick = onClickCategories,
+                             ),
+                             MoreAction(
+-                                stringResource(MR.strings.pref_category_about),
+-                                Icons.Outlined.Info,
+-                                onClick = onClickAbout,
+-                            ),
+-                            MoreAction(
+-                                stringResource(MR.strings.label_help),
+-                                Icons.AutoMirrored.Outlined.HelpOutline,
+-                                onClick = { uriHandler.openUri(Constants.URL_HELP) },
++                                stringResource(MR.strings.label_stats),
++                                Icons.Outlined.QueryStats,
++                                onClick = onClickStats,
+                             ),
+                         )
+-                        links.forEachIndexed { index, action ->
+-                            MoreCompactLink(action)
+-                            if (index < links.lastIndex) {
+-                                HorizontalDivider(
+-                                    modifier = Modifier.padding(start = 48.dp),
+-                                    color = palette.edge.copy(alpha = 0.65f),
+-                                )
++                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                            actions.chunked(columns).forEach { row ->
++                                Row(
++                                    modifier = Modifier.fillMaxWidth(),
++                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
++                                ) {
++                                    row.forEach { action ->
++                                        MoreActionTile(action, Modifier.weight(1f))
++                                    }
++                                }
++                            }
++                        }
++
++                        Column {
++                            val links = listOf(
++                                MoreAction(
++                                    stringResource(MR.strings.label_data_storage),
++                                    Icons.Outlined.Storage,
++                                    onClick = onClickDataAndStorage,
++                                ),
++                                MoreAction(
++                                    stringResource(MR.strings.label_settings),
++                                    Icons.Outlined.Settings,
++                                    onClick = onClickSettings,
++                                ),
++                                MoreAction(
++                                    stringResource(AYMR.strings.label_player_settings),
++                                    Icons.Outlined.VideoSettings,
++                                    onClick = onClickPlayerSettings,
++                                ),
++                                MoreAction(
++                                    stringResource(MR.strings.pref_category_about),
++                                    Icons.Outlined.Info,
++                                    onClick = onClickAbout,
++                                ),
++                                MoreAction(
++                                    stringResource(MR.strings.label_help),
++                                    Icons.AutoMirrored.Outlined.HelpOutline,
++                                    onClick = { uriHandler.openUri(Constants.URL_HELP) },
++                                ),
++                            )
++                            links.forEachIndexed { index, action ->
++                                MoreCompactLink(action)
++                                if (index < links.lastIndex) {
++                                    HorizontalDivider(
++                                        modifier = Modifier.padding(start = 48.dp),
++                                        color = palette.edge.copy(alpha = 0.65f),
++                                    )
++                                }
+                             }
+                         }
+                     }
+@@ -226,6 +229,7 @@ private fun MoreUpdateCard(onClick: () -> Unit) {
+         modifier = Modifier.fillMaxWidth(),
+         shape = RoundedCornerShape(18.dp),
+         color = palette.dock,
++        contentColor = palette.activeLabel,
+         border = BorderStroke(1.dp, palette.orb.copy(alpha = 0.85f)),
+     ) {
+         Row(
+@@ -253,7 +257,7 @@ private fun MoreUpdateCard(onClick: () -> Unit) {
+                         BuildConfig.VERSION_CODE,
+                     ),
+                     style = MaterialTheme.typography.bodySmall,
+-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    color = palette.inactive,
+                 )
+             }
+             Icon(Icons.Outlined.KeyboardArrowRight, contentDescription = null, tint = palette.inactive)
+@@ -273,7 +277,8 @@ private fun MoreModeRow(
+     Row(
+         modifier = Modifier
+             .fillMaxWidth()
+-            .heightIn(min = 56.dp)
++            .heightIn(min = 64.dp)
++            .clip(MaterialTheme.shapes.large)
+             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChanged)
+             .padding(horizontal = 10.dp, vertical = 6.dp),
+         verticalAlignment = Alignment.CenterVertically,
+@@ -300,6 +305,7 @@ private fun MoreActionTile(action: MoreAction, modifier: Modifier) {
+         modifier = modifier.heightIn(min = 66.dp),
+         shape = RoundedCornerShape(14.dp),
+         color = palette.dock,
++        contentColor = palette.activeLabel,
+         border = BorderStroke(1.dp, palette.edge),
+     ) {
+         Row(
+@@ -314,7 +320,7 @@ private fun MoreActionTile(action: MoreAction, modifier: Modifier) {
+                     Text(
+                         it,
+                         style = MaterialTheme.typography.bodySmall,
+-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        color = palette.inactive,
+                     )
+                 }
+             }
+@@ -328,8 +334,9 @@ private fun MoreCompactLink(action: MoreAction) {
+     Row(
+         modifier = Modifier
+             .fillMaxWidth()
+-            .heightIn(min = 48.dp)
+-            .clickable(onClick = action.onClick)
++            .heightIn(min = 56.dp)
++            .clip(MaterialTheme.shapes.medium)
++            .clickable(role = Role.Button, onClick = action.onClick)
+             .padding(horizontal = 10.dp, vertical = 8.dp),
+         verticalAlignment = Alignment.CenterVertically,
+         horizontalArrangement = Arrangement.spacedBy(12.dp),
+diff --git a/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt b/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt
+index 52b9a14..a2ab6f4 100644
+--- a/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt
++++ b/app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt
+@@ -52,8 +52,8 @@ import androidx.compose.ui.graphics.toArgb
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.platform.LocalConfiguration
+ import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.text.font.FontWeight
+-import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import androidx.core.graphics.ColorUtils
+ import cafe.adriel.voyager.navigator.LocalNavigator
+@@ -65,6 +65,7 @@ import eu.kanade.presentation.components.AppBarActions
+ import eu.kanade.presentation.more.settings.screen.about.AboutScreen
+ import eu.kanade.presentation.more.settings.screen.about.NimivueUpdatesScreen
+ import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
++import eu.kanade.presentation.nimivue.ControlCenterGeometry
+ import eu.kanade.presentation.nimivue.rememberNimivuePalette
+ import eu.kanade.presentation.util.LocalBackPress
+ import eu.kanade.presentation.util.Screen
+@@ -132,13 +133,10 @@ object SettingsMainScreen : Screen() {
+             containerColor = containerColor,
+             content = { contentPadding ->
+                 if (!twoPane) {
+-                    val columns = if (
+-                        LocalConfiguration.current.screenWidthDp < 340 || LocalDensity.current.fontScale > 1.3f
+-                    ) {
+-                        1
+-                    } else {
+-                        2
+-                    }
++                    val columns = ControlCenterGeometry.columns(
++                        LocalConfiguration.current.screenWidthDp.toFloat(),
++                        LocalDensity.current.fontScale,
++                    )
+                     LazyColumn(
+                         contentPadding = contentPadding,
+                         verticalArrangement = Arrangement.spacedBy(10.dp),
+@@ -175,8 +173,8 @@ object SettingsMainScreen : Screen() {
+                 val indexSelected = if (twoPane) {
+                     items.indexOfFirst { it.screen::class == navigator.items.first()::class }
+                         .also {
+-                            LaunchedEffect(Unit) {
+-                                state.animateScrollToItem(it)
++                            LaunchedEffect(it) {
++                                if (it >= 0) state.animateScrollToItem(it)
+                                 if (it > 0) {
+                                     // Lift scroll
+                                     topBarState.contentOffset = topBarState.heightOffsetLimit
+@@ -242,7 +240,7 @@ object SettingsMainScreen : Screen() {
+                 .fillMaxWidth()
+                 .padding(horizontal = 16.dp, vertical = 8.dp)
+                 .clip(RoundedCornerShape(22.dp))
+-                .clickable(onClick = onClick),
++                .clickable(role = Role.Button, onClick = onClick),
+             color = palette.dock,
+             contentColor = palette.activeLabel,
+             shape = RoundedCornerShape(22.dp),
+@@ -307,7 +305,7 @@ object SettingsMainScreen : Screen() {
+             modifier = modifier
+                 .heightIn(min = 146.dp)
+                 .clip(RoundedCornerShape(18.dp))
+-                .clickable(onClick = onClick),
++                .clickable(role = Role.Button, onClick = onClick),
+             color = MaterialTheme.colorScheme.surfaceContainerLow,
+             shape = RoundedCornerShape(18.dp),
+             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+@@ -326,7 +324,7 @@ object SettingsMainScreen : Screen() {
+                 }
+                 Text(
+                     text = stringResource(item.titleRes),
+-                    style = MaterialTheme.typography.titleSmall,
++                    style = MaterialTheme.typography.titleMedium,
+                     fontWeight = FontWeight.SemiBold,
+                 )
+                 item.formatSubtitle()?.let {
+@@ -334,8 +332,6 @@ object SettingsMainScreen : Screen() {
+                         text = it,
+                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                         style = MaterialTheme.typography.bodySmall,
+-                        maxLines = 3,
+-                        overflow = TextOverflow.Ellipsis,
+                     )
+                 }
+             }
+diff --git a/app/src/main/java/eu/kanade/presentation/nimivue/NimivueUiGeometry.kt b/app/src/main/java/eu/kanade/presentation/nimivue/NimivueUiGeometry.kt
+new file mode 100644
+index 0000000..b3c14c6
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/presentation/nimivue/NimivueUiGeometry.kt
+@@ -0,0 +1,28 @@
++package eu.kanade.presentation.nimivue
++
++/** Shared sizing for the navigation dock and source search cards. All dimensions are in dp. */
++internal object NimivueUiGeometry {
++    data class NavigationMetrics(val orbSize: Int, val minHeight: Int, val labelLines: Int)
++
++    fun navigation(widthDp: Float, itemCount: Int, fontScale: Float): NavigationMetrics {
++        val itemWidth = (widthDp - 24f).coerceAtLeast(0f) / itemCount.coerceAtLeast(1)
++        val compact = itemWidth < 64f
++        return NavigationMetrics(
++            orbSize = if (compact) 34 else 40,
++            minHeight = if (fontScale > 1.2f || compact) 76 else 68,
++            labelLines = 2,
++        )
++    }
++
++    fun badgeLabel(count: Int): String = when {
++        count <= 0 -> ""
++        count > 99 -> "99+"
++        else -> count.toString()
++    }
++
++    fun searchCardWidth(widthDp: Float, fontScale: Float): Int = when {
++        widthDp < 340f -> 104
++        widthDp >= 600f || fontScale > 1.2f -> 128
++        else -> 112
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/ui/home/HomeScreen.kt b/app/src/main/java/eu/kanade/tachiyomi/ui/home/HomeScreen.kt
+index 59518c0..73915a4 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/ui/home/HomeScreen.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/ui/home/HomeScreen.kt
+@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.selection.selectable
+ import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material3.Badge
+ import androidx.compose.material3.BadgedBox
+ import androidx.compose.material3.Icon
+@@ -40,11 +41,14 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.platform.LocalConfiguration
++import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.platform.LocalView
+ import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.semantics.contentDescription
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.util.fastForEach
+@@ -54,6 +58,7 @@ import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
+ import cafe.adriel.voyager.navigator.tab.TabNavigator
+ import eu.kanade.domain.source.service.SourcePreferences
+ import eu.kanade.domain.ui.UiPreferences
++import eu.kanade.presentation.nimivue.NimivueUiGeometry
+ import eu.kanade.presentation.nimivue.rememberNimivuePalette
+ import eu.kanade.presentation.util.Screen
+ import eu.kanade.presentation.util.isTabletUi
+@@ -128,13 +133,19 @@ object HomeScreen : Screen() {
+                                 exit = shrinkVertically(),
+                             ) {
+                                 val palette = rememberNimivuePalette()
++                                val tabs = navStyle.tabs
++                                val metrics = NimivueUiGeometry.navigation(
++                                    LocalConfiguration.current.screenWidthDp.toFloat(),
++                                    tabs.size,
++                                    LocalDensity.current.fontScale,
++                                )
+                                 NavigationBar(
+                                     containerColor = palette.dock,
+                                     contentColor = palette.inactive,
+                                     tonalElevation = 0.dp,
+                                 ) {
+-                                    navStyle.tabs.fastForEach {
+-                                        NavigationBarItem(it)
++                                    tabs.fastForEach {
++                                        NavigationBarItem(it, metrics)
+                                     }
+                                 }
+                             }
+@@ -226,7 +237,10 @@ object HomeScreen : Screen() {
+     }
+ 
+     @Composable
+-    private fun RowScope.NavigationBarItem(tab: eu.kanade.presentation.util.Tab) {
++    private fun RowScope.NavigationBarItem(
++        tab: eu.kanade.presentation.util.Tab,
++        metrics: NimivueUiGeometry.NavigationMetrics,
++    ) {
+         val tabNavigator = LocalTabNavigator.current
+         val navigator = LocalNavigator.currentOrThrow
+         val scope = rememberCoroutineScope()
+@@ -248,8 +262,8 @@ object HomeScreen : Screen() {
+         Column(
+             modifier = Modifier
+                 .weight(1f)
+-                .heightIn(min = 56.dp)
+-                .clip(CircleShape)
++                .heightIn(min = metrics.minHeight.dp)
++                .clip(RoundedCornerShape(22.dp))
+                 .selectable(
+                     selected = selected,
+                     role = Role.Tab,
+@@ -262,13 +276,13 @@ object HomeScreen : Screen() {
+                         }
+                     },
+                 )
+-                .padding(horizontal = 1.dp, vertical = 2.dp),
++                .padding(horizontal = 2.dp, vertical = 4.dp),
+             horizontalAlignment = Alignment.CenterHorizontally,
+             verticalArrangement = Arrangement.Center,
+         ) {
+             Box(
+                 modifier = Modifier
+-                    .size(36.dp)
++                    .size(metrics.orbSize.dp)
+                     .graphicsLayer {
+                         scaleX = scale
+                         scaleY = scale
+@@ -285,7 +299,8 @@ object HomeScreen : Screen() {
+                 style = MaterialTheme.typography.labelSmall,
+                 color = if (selected) palette.activeLabel else palette.inactive,
+                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+-                maxLines = 1,
++                maxLines = metrics.labelLines,
++                textAlign = TextAlign.Center,
+                 overflow = TextOverflow.Ellipsis,
+             )
+         }
+@@ -311,7 +326,8 @@ object HomeScreen : Screen() {
+                 Text(
+                     text = tab.options.title,
+                     style = MaterialTheme.typography.labelLarge,
+-                    maxLines = 1,
++                    maxLines = 2,
++                    textAlign = TextAlign.Center,
+                     overflow = TextOverflow.Ellipsis,
+                 )
+             },
+@@ -341,7 +357,7 @@ object HomeScreen : Screen() {
+                                     count,
+                                 )
+                                 Text(
+-                                    text = count.toString(),
++                                    text = NimivueUiGeometry.badgeLabel(count),
+                                     modifier = Modifier.semantics { contentDescription = desc },
+                                 )
+                             }
+@@ -364,7 +380,7 @@ object HomeScreen : Screen() {
+                                     count,
+                                 )
+                                 Text(
+-                                    text = count.toString(),
++                                    text = NimivueUiGeometry.badgeLabel(count),
+                                     modifier = Modifier.semantics { contentDescription = desc },
+                                 )
+                             }
+diff --git a/app/src/main/res/values/nimivue_20_design.xml b/app/src/main/res/values/nimivue_20_design.xml
+index 7deda4d..ee8e343 100644
+--- a/app/src/main/res/values/nimivue_20_design.xml
++++ b/app/src/main/res/values/nimivue_20_design.xml
+@@ -3,4 +3,5 @@
+     <string name="nimivue_cinema_previous">Previous featured title</string>
+     <string name="nimivue_cinema_next">Next featured title</string>
+     <string name="nimivue_cinema_position">Featured title %1$d of %2$d</string>
++    <string name="nimivue_extension_install_failed">Installation failed</string>
+ </resources>
+diff --git a/app/src/test/java/eu/kanade/presentation/nimivue/NimivueUiGeometryTest.kt b/app/src/test/java/eu/kanade/presentation/nimivue/NimivueUiGeometryTest.kt
+new file mode 100644
+index 0000000..5b6a85b
+--- /dev/null
++++ b/app/src/test/java/eu/kanade/presentation/nimivue/NimivueUiGeometryTest.kt
+@@ -0,0 +1,54 @@
++package eu.kanade.presentation.nimivue
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++
++class NimivueUiGeometryTest {
++    @Test
++    fun compactDockHasSmallerOrbsAndRoomForWrappingLabels() {
++        val metrics = NimivueUiGeometry.navigation(320f, 5, 1f)
++        assertEquals(34, metrics.orbSize)
++        assertEquals(76, metrics.minHeight)
++        assertEquals(2, metrics.labelLines)
++    }
++
++    @Test
++    fun regularPhoneHasAComfortableDock() {
++        val metrics = NimivueUiGeometry.navigation(412f, 5, 1f)
++        assertEquals(40, metrics.orbSize)
++        assertEquals(68, metrics.minHeight)
++    }
++
++    @Test
++    fun largerTextIncreasesDockHeight() {
++        assertEquals(76, NimivueUiGeometry.navigation(412f, 5, 1.5f).minHeight)
++    }
++
++    @Test
++    fun missingTabsOrTinyWidthDoesNotDivideByZero() {
++        assertTrue(NimivueUiGeometry.navigation(0f, 0, 1f).minHeight >= 48)
++    }
++
++    @Test
++    fun badgeLabelIsBoundedWithoutDiscardingNormalCounts() {
++        assertEquals("", NimivueUiGeometry.badgeLabel(0))
++        assertEquals("", NimivueUiGeometry.badgeLabel(-2))
++        assertEquals("1", NimivueUiGeometry.badgeLabel(1))
++        assertEquals("99", NimivueUiGeometry.badgeLabel(99))
++        assertEquals("99+", NimivueUiGeometry.badgeLabel(100))
++        assertEquals("99+", NimivueUiGeometry.badgeLabel(Int.MAX_VALUE))
++    }
++
++    @Test
++    fun searchCardsAdaptToCompactAndRegularPhones() {
++        assertEquals(104, NimivueUiGeometry.searchCardWidth(320f, 1f))
++        assertEquals(112, NimivueUiGeometry.searchCardWidth(412f, 1f))
++    }
++
++    @Test
++    fun searchCardsHaveRoomForLargeTextAndTablets() {
++        assertEquals(128, NimivueUiGeometry.searchCardWidth(412f, 1.5f))
++        assertEquals(128, NimivueUiGeometry.searchCardWidth(800f, 1f))
++    }
++}
